@@ -163,7 +163,8 @@ fn value_matches(source: &str) -> Vec<regex::Captures<'_>> {
 fn stat_placeholder_combinations(stat: &str) -> Vec<Combination> {
     let mut matches: Vec<Match> = Vec::new();
     // when GGG didn't provide advanced desc, like in "Passives in Radius of Wicked Ward() can be Allocated"
-    let source = stat.replace("()", "");
+    // or truncated ranges like "Commissioned 110220(2000-160000) coins to commemorate Caspiro(...)"
+    let source = stat.replace("()", "").replace("(...)", "");
 
     let mut with_placeholders = String::new();
     let mut last = 0;

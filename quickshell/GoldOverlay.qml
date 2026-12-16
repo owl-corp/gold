@@ -413,7 +413,7 @@ Scope {
 
                                     required property string modelData
 
-                                    implicitWidth: 52
+                                    implicitWidth: 62
                                     implicitHeight: 22
                                     radius: 6
                                     color: Qt.alpha(Theme.text, 0.08)

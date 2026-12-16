@@ -346,6 +346,18 @@ impl StatDb {
                 }
             }
         }
+        // Fallback index on plain `m.string` when `m.advanced` is set (e.g. timeless jewels
+        // where PoE prints `(...)` instead of the old `(A-B)` range), without overriding
+        // stats whose primary key is already that string.
+        for (n, line) in lines.iter().enumerate() {
+            for stat in line.stats() {
+                for m in &stat.matchers {
+                    if m.advanced.is_some() {
+                        insert_first(&mut by_matcher, m.string.clone(), n);
+                    }
+                }
+            }
+        }
         Ok(Self {
             lines,
             by_ref,

@@ -105,12 +105,7 @@ pub fn create_presets(data: &GameData, item: &ParsedItem, opts: &PresetOptions) 
         MemoryLine, SanctumRelic, Sentinel, Tincture,
     };
     let name = item.info.ref_name.as_str();
-    if name == "Expedition Logbook"
-        || item
-            .unique_base
-            .as_ref()
-            .is_some_and(|b| b.ref_name == "Timeless Jewel")
-    {
+    if name == "Expedition Logbook" {
         return Err(Unsupported(name.to_string()).into());
     }
 

@@ -1,7 +1,4 @@
 //! Stat filters: one per modifier of the item.
-//!
-//! Not ported: special rules for timeless jewels (searching for
-//! these reports "not supported").
 use super::pseudo::{
     filter_base_percentile, filter_equipment_props, filter_memory_strands, filter_pseudo, BASE_PCTL_AFFECTED_IDS,
 };

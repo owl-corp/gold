@@ -26,7 +26,7 @@ Rust tools live in the flake devShell (not on `PATH`); prefix Cargo commands wit
 - `gold-core` preserves JS-port structure and behavioral quirks (covered by goldens):
   - Integer fields (`levels`, `tiers`, `quality`, `armour`, sockets, stack size, filter values) are `i64`/`Option<i64>` via `js::parse_int`/`js::int` (`NaN` -> `None`). Rolls, poe.ninja prices, and weapon stats stay `f64` via `js.rs` (`!= 0.0 && !is_nan()` truthiness) and `ninja::to_fixed_1` (away-from-zero rounding, not Rust's `{:.1}` half-to-even).
   - Data structs are lossless (`extra` captures unknown JSON fields); outputs serialize to golden camelCase shapes (`skip_serializing_if` for undefined, 1e-9 float tolerance); `serde_json` enables `preserve_order` for API result ordering.
-- Unsupported items ("not supported"): expedition logbooks, timeless jewels, `"not"`/`"count"` filter groups.
+- Unsupported items ("not supported"): expedition logbooks, `"not"`/`"count"` filter groups.
 
 ## Gotchas & Boundaries
 
