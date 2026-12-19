@@ -63,6 +63,7 @@ pub enum Action {
 pub enum TradeKey {
     MagicOnly,
     ItemLevel,
+    Quality,
     /// Search the whole item category (any boots) instead of this exact base (Fugitive Boots).
     AnyBase,
     /// The nth influence filter of the item.

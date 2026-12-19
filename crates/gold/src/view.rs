@@ -54,7 +54,6 @@ pub struct SessionView {
     hidden_count: usize,
     show_hidden: bool,
     trade_filters: Option<TradeFiltersView>,
-    search_quality: Option<i64>,
     trade: TradeView,
     lines: Vec<String>,
     /// Names to choose from when the item is an unidentified unique.
@@ -219,54 +218,7 @@ pub fn render(s: &Session) -> View {
     let hidden_count = s.preset().map_or(0, |p| {
         p.stats.iter().filter(|f| f.hidden.is_some() && f.disabled).count()
     });
-    let trade_filters = s.preset().map(|p| {
-        let f = &p.filters;
-        let mut toggles = Vec::new();
-        if let Some(r) = f.search_relaxed.as_ref().filter(|r| r.sub.is_none()) {
-            let any = r.disabled != Some(true);
-            toggles.push(TradeToggle {
-                key: TradeKey::AnyBase,
-                text: if any { "any base" } else { "this base only" }.into(),
-                on: any,
-            });
-        }
-        if let Some(r) = f.rarity.as_ref().filter(|r| r.value == "magic") {
-            toggles.push(TradeToggle {
-                key: TradeKey::MagicOnly,
-                text: "magic only".into(),
-                on: !r.disabled,
-            });
-        }
-        if let Some(l) = &f.item_level {
-            let text = l.max.filter(|m| *m != 0).map_or_else(
-                || format!("ilvl ≥ {}", l.value),
-                |max| format!("ilvl {}–{max}", l.value),
-            );
-            toggles.push(TradeToggle {
-                key: TradeKey::ItemLevel,
-                text,
-                on: !l.disabled,
-            });
-        }
-        for (i, inf) in f.influences.iter().flatten().enumerate() {
-            toggles.push(TradeToggle {
-                key: TradeKey::Influence(i),
-                text: format!("{:?} influence", inf.value),
-                on: !inf.disabled,
-            });
-        }
-        TradeFiltersView {
-            currency: f.trade.currency.clone(),
-            toggles,
-        }
-    });
-
-    // the quality minimum the search uses (gems search below their own quality)
-    let quality = s
-        .preset()
-        .and_then(|p| p.filters.quality.as_ref())
-        .filter(|q| !q.disabled)
-        .map(|q| q.value);
+    let trade_filters = trade_filters_view(s);
 
     let presets = s
         .presets
@@ -292,7 +244,6 @@ pub fn render(s: &Session) -> View {
         hidden_count,
         show_hidden: s.show_hidden,
         trade_filters,
-        search_quality: quality,
         trade,
         lines: s
             .note
@@ -303,6 +254,60 @@ pub fn render(s: &Session) -> View {
         candidates: candidate_views(s),
         place: s.place.clone(),
     }))
+}
+
+fn trade_filters_view(s: &Session) -> Option<TradeFiltersView> {
+    let f = &s.preset()?.filters;
+    let mut toggles = Vec::new();
+    if let Some(r) = f.search_relaxed.as_ref().filter(|r| r.sub.is_none()) {
+        let any = r.disabled != Some(true);
+        toggles.push(TradeToggle {
+            key: TradeKey::AnyBase,
+            text: if any { "any base" } else { "this base only" }.into(),
+            on: any,
+        });
+    }
+    if let Some(r) = f.rarity.as_ref().filter(|r| r.value == "magic") {
+        toggles.push(TradeToggle {
+            key: TradeKey::MagicOnly,
+            text: "magic only".into(),
+            on: !r.disabled,
+        });
+    }
+    if let Some(l) = &f.item_level {
+        let text = l.max.filter(|m| *m != 0).map_or_else(
+            || format!("ilvl ≥ {}", l.value),
+            |max| format!("ilvl {}–{max}", l.value),
+        );
+        toggles.push(TradeToggle {
+            key: TradeKey::ItemLevel,
+            text,
+            on: !l.disabled,
+        });
+    }
+    if let Some(q) = &f.quality {
+        let text = match q.max {
+            Some(max) if max == q.value => format!("quality {}%", q.value),
+            Some(max) => format!("quality {}–{max}%", q.value),
+            None => format!("quality ≥ {}%", q.value),
+        };
+        toggles.push(TradeToggle {
+            key: TradeKey::Quality,
+            text,
+            on: !q.disabled,
+        });
+    }
+    for (i, inf) in f.influences.iter().flatten().enumerate() {
+        toggles.push(TradeToggle {
+            key: TradeKey::Influence(i),
+            text: format!("{:?} influence", inf.value),
+            on: !inf.disabled,
+        });
+    }
+    Some(TradeFiltersView {
+        currency: f.trade.currency.clone(),
+        toggles,
+    })
 }
 
 fn candidate_views(s: &Session) -> Vec<Candidate> {
@@ -724,5 +729,58 @@ mod tests {
         let v = view_of("Item Class: Stackable Currency\nRarity: Currency\nDivine Orb\n--------\nStack Size: 1/10\n");
         assert_eq!(v["price"]["unit"], "c");
         assert_eq!(v["price"]["amount"], "151");
+    }
+
+    #[test]
+    fn quality_toggle_labels_and_states_match_bands() {
+        use gold_core::price_check::filters::presets::{create_presets, PresetOptions};
+        let data = GameData::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")).unwrap();
+        let opts = PresetOptions {
+            league: "Covens".into(),
+            currency: None,
+            collapse_listings: "api",
+            activate_stock_filter: false,
+        };
+        let cases = [
+            ("", "quality 0%", false),
+            ("Quality: +12% (augmented)\n", "quality 1–19%", false),
+            ("Quality: +20% (augmented)\n", "quality 20%", true),
+            ("Quality: +26% (augmented)\n", "quality ≥ 26%", true),
+        ];
+        for (quality_line, label, on) in cases {
+            let text = format!(
+                "Item Class: Body Armours\nRarity: Rare\nHavoc Shell\nAstral Plate\n--------\n\
+                 {quality_line}Armour: 711\n--------\nItem Level: 84\n--------\n+90 to maximum Life\n"
+            );
+            let item = parse_clipboard(&data, &text).unwrap();
+            let presets = create_presets(&data, &item, &opts).unwrap().presets;
+            let v = serde_json::to_value(render(&Session {
+                epoch: 1,
+                item,
+                place: Placement {
+                    screen: "DP-1".into(),
+                    x: 0,
+                    y: 0,
+                },
+                presets,
+                active: 0,
+                ninja: None,
+                search: SearchState::Idle,
+                search_gen: 0,
+                note: None,
+                show_hidden: false,
+                fetching_more: false,
+                candidates: vec![],
+            }))
+            .unwrap();
+            let toggle = v["tradeFilters"]["toggles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["key"] == "quality")
+                .unwrap();
+            assert_eq!(toggle["text"], label);
+            assert_eq!(toggle["on"], on);
+        }
     }
 }

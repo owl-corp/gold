@@ -543,7 +543,7 @@ fn apply_item_filters(
         q_filters.misc().gem_level = Some(Range::new(Some(f.value as f64), None));
     }
     if let Some(f) = filters.quality.as_ref().filter(|f| !f.disabled) {
-        q_filters.misc().quality = Some(Range::new(Some(f.value as f64), None));
+        q_filters.misc().quality = Some(Range::new(Some(f.value as f64), f.max.map(|m| m as f64)));
     }
     if let Some(f) = filters.item_level.as_ref().filter(|f| !f.disabled) {
         q_filters.misc().ilvl = Some(Range::new(

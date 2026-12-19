@@ -286,6 +286,7 @@ fn apply_trade_filter(f: &mut ItemFilters, key: TradeKey) -> bool {
             _ => false,
         },
         TradeKey::ItemLevel => f.item_level.as_mut().map(|l| l.disabled = !l.disabled).is_some(),
+        TradeKey::Quality => f.quality.as_mut().map(|q| q.disabled = !q.disabled).is_some(),
         TradeKey::AnyBase => f
             .search_relaxed
             .as_mut()

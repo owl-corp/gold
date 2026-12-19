@@ -529,6 +529,10 @@ fn parse_map(d: &GameData, section: &[&str], item: &mut ParsedItem) -> Result<Se
         }
     }
 
+    if parse_quality_nested(d, section, item) {
+        result = Parsed;
+    }
+
     Ok(result)
 }
 

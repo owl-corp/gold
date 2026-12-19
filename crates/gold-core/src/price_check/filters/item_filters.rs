@@ -5,9 +5,8 @@ use super::{
 };
 use crate::data::{BaseType, GameData};
 use crate::leagues::PERMANENT_SC;
-use crate::parser::calc_q20::get_prop_quality;
 use crate::parser::item::{ItemRarity, ParsedItem};
-use crate::parser::meta::{is, is_jewellery, known, ItemCategory};
+use crate::parser::meta::{is, is_armour, is_jewellery, is_weapon, known, ItemCategory};
 use crate::parser::modifiers::ModifierType;
 use crate::price_check::trade::category_to_trade_id;
 use crate::price_check::{ceil_to_bracket, floor_to_bracket};
@@ -42,6 +41,13 @@ const fn is_consumable_craftable(c: Option<ItemCategory>) -> bool {
 const fn is_magic_only_or_unique(c: Option<ItemCategory>) -> bool {
     use ItemCategory::{Charm, Flask, SanctumRelic, Tincture, Voidstone};
     matches!(c, Some(Flask | Tincture | Voidstone | SanctumRelic | Charm))
+}
+
+const fn has_quality(c: ItemCategory) -> bool {
+    is_weapon(c)
+        || is_armour(c)
+        || is_jewellery(c)
+        || matches!(c, ItemCategory::Flask | ItemCategory::Tincture | ItemCategory::Map)
 }
 
 fn exact_search(info: &BaseType, opts: &CreateOptions) -> Search {
@@ -224,14 +230,26 @@ fn apply_quality_corruption_rarity(item: &ParsedItem, opts: &CreateOptions, filt
         filters.sentinel_charge = Some(FilterNumeric::new(charge, false));
     }
 
-    if let Some(quality) = item.quality.filter(|q| *q >= 20) {
-        if !cat(item).is_some_and(is_jewellery) {
-            let flask_like = is(&item.category, ItemCategory::Flask) || is(&item.category, ItemCategory::Tincture);
-            if flask_like || get_prop_quality(item) == 0 || opts.exact {
-                // for Weapons & Armour
-                filters.quality = Some(FilterNumeric::new(quality, quality <= 20));
-            }
-        }
+    if item.quality.is_some() || cat(item).is_some_and(has_quality) {
+        let quality = item.quality.unwrap_or(0);
+        filters.quality = Some(match quality {
+            ..=0 => FilterNumeric {
+                value: 0,
+                max: Some(0),
+                disabled: true,
+            },
+            1..=19 => FilterNumeric {
+                value: 1,
+                max: Some(19),
+                disabled: true,
+            },
+            20 => FilterNumeric {
+                value: 20,
+                max: Some(20),
+                disabled: false,
+            },
+            q => FilterNumeric::new(q, false),
+        });
     }
 
     if let Some(linked) = item.sockets.as_ref().and_then(|s| s.linked) {
