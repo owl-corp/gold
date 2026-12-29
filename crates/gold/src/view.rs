@@ -380,14 +380,14 @@ fn trade_view(s: &Session) -> TradeView {
     }
 }
 
-/// Amount and unit text for a chaos value, in divines when that reads better.
-fn fmt_price(rate: Option<f64>, chaos: f64, is_divine: bool) -> (String, &'static str) {
-    let v = auto_currency(chaos, if is_divine { None } else { rate });
+/// Amount and unit text for a core-currency value, in divines when that reads better.
+fn fmt_price(db: &NinjaDb, rate: Option<f64>, core: f64, is_divine: bool) -> (String, &'static str) {
+    let v = auto_currency(core, if is_divine { None } else { rate });
     match v.currency {
-        Currency::Chaos if is_divine => (display_rounding(chaos, false), "c"),
-        // under 0.1c rounding shows 0 or a coarse 0.1: say how many a chaos buys
-        Currency::Chaos if v.min > 0.0 && v.min < 0.1 => (display_rounding(1.0 / v.min, false), "per c"),
-        Currency::Chaos => (display_rounding(v.min, false), "c"),
+        Currency::Chaos if is_divine => (display_rounding(core, false), db.core_unit()),
+        // under 0.1 rounding shows 0 or a coarse 0.1: say how many one unit buys
+        Currency::Chaos if v.min > 0.0 && v.min < 0.1 => (display_rounding(1.0 / v.min, false), db.core_per_unit()),
+        Currency::Chaos => (display_rounding(v.min, false), db.core_unit()),
         Currency::Div => (display_rounding(v.min, false), "div"),
     }
 }
@@ -422,7 +422,7 @@ fn price_groups(
     found: &gold_core::price_check::ninja::Price,
     rate: Option<f64>,
 ) -> Option<Vec<PriceGroup>> {
-    let fmt = |chaos: f64, is_divine: bool| fmt_price(rate, chaos, is_divine);
+    let fmt = |chaos: f64, is_divine: bool| fmt_price(db, rate, chaos, is_divine);
     let row = |name: String, p: Option<(f64, String)>, current: bool| match p {
         Some((chaos, url)) => {
             let (amount, unit) = fmt(chaos, name == "Divine Orb");
@@ -567,7 +567,7 @@ fn ninja_price(item: &ParsedItem, db: &NinjaDb) -> Price {
     };
 
     let rate = db.divine_rate();
-    let fmt = |chaos: f64, is_divine: bool| fmt_price(rate, chaos, is_divine);
+    let fmt = |chaos: f64, is_divine: bool| fmt_price(db, rate, chaos, is_divine);
     let (amount, unit) = fmt(found.info.chaos, item.info.ref_name == "Divine Orb");
     let mut price = Price {
         amount: Some(amount),
@@ -579,7 +579,7 @@ fn ninja_price(item: &ParsedItem, db: &NinjaDb) -> Price {
         if let Some(avg) = db.average_chaos_by_suffix("ITEM", " Thread") {
             let v = auto_currency(avg, rate);
             let (n, u) = match v.currency {
-                Currency::Chaos => (display_rounding(v.min, false), "c"),
+                Currency::Chaos => (display_rounding(v.min, false), db.core_unit()),
                 Currency::Div => (display_rounding(v.min, false), "div"),
             };
             price.average = Some(format!("all threads avg {n} {u}"));
@@ -612,6 +612,7 @@ mod tests {
         let db = Ok(Arc::new(NinjaDb::from_json("Covens", NINJA.as_bytes()).unwrap()));
         let view = render(&Session {
             epoch: 1,
+            game: gold_core::Game::Poe1,
             item,
             place: Placement {
                 screen: "DP-1".into(),
@@ -661,6 +662,7 @@ mod tests {
         let stats = presets[0].stats.clone();
         let v = serde_json::to_value(render(&Session {
             epoch: 7,
+            game: gold_core::Game::Poe1,
             item,
             place: Placement {
                 screen: "DP-1".into(),
@@ -756,6 +758,7 @@ mod tests {
             let presets = create_presets(&data, &item, &opts).unwrap().presets;
             let v = serde_json::to_value(render(&Session {
                 epoch: 1,
+                game: gold_core::Game::Poe1,
                 item,
                 place: Placement {
                     screen: "DP-1".into(),

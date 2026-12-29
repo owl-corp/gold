@@ -35,9 +35,77 @@ impl Account {
     }
 }
 
-/// `CATEGORY_TO_TRADE_ID`: the trade site's category option for an item category.
+/// `CATEGORY_TO_TRADE_ID`: the `PoE` 1 trade site's category option for an item category.
 #[must_use]
 pub const fn category_to_trade_id(c: ItemCategory) -> Option<&'static str> {
+    category_to_trade_id_for(crate::Game::Poe1, c)
+}
+
+/// The trade site's category option for an item category in `game`.
+#[must_use]
+pub const fn category_to_trade_id_for(game: crate::Game, c: ItemCategory) -> Option<&'static str> {
+    match game {
+        crate::Game::Poe1 => poe1_category_to_trade_id(c),
+        crate::Game::Poe2 => poe2_category_to_trade_id(c),
+    }
+}
+
+const fn poe2_category_to_trade_id(c: ItemCategory) -> Option<&'static str> {
+    use ItemCategory::{
+        Amulet, Belt, BodyArmour, Boots, Bow, Buckler, Charm, Claw, CrestShield, Crossbow, Dagger, FishingRod, Flail,
+        Flask, Focus, Gloves, Helmet, Jewel, Map, MapFragment, MetaGem, OneHandedAxe, OneHandedMace, OneHandedSword,
+        Quiver, Ring, SanctumRelic, Sceptre, Shield, SkillGem, Spear, Staff, SupportGem, Tablet, Talisman, Targe, Trap,
+        TwoHandedAxe, TwoHandedMace, TwoHandedSword, Wand, Warstaff, Waystone,
+    };
+    Some(match c {
+        Map => "map",
+        Waystone => "map.waystone",
+        Tablet => "map.tablet",
+        MapFragment => "map.fragment",
+        Amulet => "accessory.amulet",
+        Belt => "accessory.belt",
+        Ring => "accessory.ring",
+        BodyArmour => "armour.chest",
+        Boots => "armour.boots",
+        Gloves => "armour.gloves",
+        Helmet => "armour.helmet",
+        Quiver => "armour.quiver",
+        Focus => "armour.focus",
+        Buckler => "armour.buckler",
+        Shield => "armour.towershield",
+        Targe => "armour.targe",
+        CrestShield => "armour.crestshield",
+        Bow => "weapon.bow",
+        Crossbow => "weapon.crossbow",
+        Claw => "weapon.claw",
+        Dagger => "weapon.dagger",
+        Flail => "weapon.flail",
+        Spear => "weapon.spear",
+        OneHandedAxe => "weapon.oneaxe",
+        OneHandedMace => "weapon.onemace",
+        OneHandedSword => "weapon.onesword",
+        TwoHandedAxe => "weapon.twoaxe",
+        TwoHandedMace => "weapon.twomace",
+        TwoHandedSword => "weapon.twosword",
+        Sceptre => "weapon.sceptre",
+        Staff => "weapon.staff",
+        Warstaff => "weapon.warstaff",
+        Wand => "weapon.wand",
+        Talisman => "weapon.talisman",
+        Trap => "weapon.trap",
+        FishingRod => "weapon.rod",
+        Flask => "flask",
+        Charm => "flask.charm",
+        Jewel => "jewel",
+        SkillGem => "gem.activegem",
+        SupportGem => "gem.supportgem",
+        MetaGem => "gem.metagem",
+        SanctumRelic => "sanctum.relic",
+        _ => return None,
+    })
+}
+
+const fn poe1_category_to_trade_id(c: ItemCategory) -> Option<&'static str> {
     use ItemCategory::{
         AbyssJewel, Amulet, Belt, BodyArmour, Boots, Bow, Charm, Chart, Claw, ClusterJewel, Dagger, FishingRod, Flask,
         Gloves, Graft, HeistBlueprint, HeistBrooch, HeistCloak, HeistContract, HeistGear, HeistTool, Helmet, Idol,

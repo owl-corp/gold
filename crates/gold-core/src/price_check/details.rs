@@ -1,7 +1,7 @@
 //! Which poe.ninja entry an item is priced by.
 use super::floor_to_bracket;
 use crate::parser::item::{ItemRarity, ParsedItem};
-use crate::parser::meta::{is, is_armour, is_jewellery, is_weapon, known, ItemCategory};
+use crate::parser::meta::{is, is_armour, is_gem, is_jewellery, is_weapon, known, ItemCategory};
 use crate::parser::modifiers::ModifierType;
 
 pub const SPECIAL_SUPPORT_GEM: [&str; 3] = ["Empower Support", "Enlighten Support", "Enhance Support"];
@@ -27,7 +27,14 @@ pub fn is_valuable_basetype(item: &ParsedItem) -> bool {
 }
 
 pub fn get_details_id(item: &ParsedItem) -> Option<DetailsId> {
-    if is(&item.category, ItemCategory::Gem) {
+    if known(&item.category).is_some_and(is_gem) {
+        if item.gem.level.is_none() && item.quality.is_none() {
+            return Some(DetailsId {
+                ns: item.info.namespace.clone(),
+                name: item.info.ref_name.clone(),
+                variant: None,
+            });
+        }
         return Some(for_skill_gem(item));
     }
     if is(&item.category, ItemCategory::Map) {

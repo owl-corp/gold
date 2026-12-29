@@ -1,6 +1,8 @@
 //! poe.ninja prices.
+use crate::Game;
 use anyhow::{bail, Result};
 use serde::Deserialize;
+use std::collections::HashMap;
 use unicode_normalization::UnicodeNormalization;
 
 /// poe.ninja overview type -> (namespace in our item data, url segment on poe.ninja)
@@ -44,6 +46,34 @@ const NAMESPACE_MAP: &[(&str, &str, &str)] = &[
     ("SkillGem", "GEM", "skill-gems"),
 ];
 
+/// `PoE` 2 poe.ninja overviews: `(type, namespace, url segment, is_exchange)`.
+const POE2_OVERVIEWS: &[(&str, &str, &str, bool)] = &[
+    ("Currency", "ITEM", "currency", true),
+    ("Fragments", "ITEM", "fragments", true),
+    ("Essences", "ITEM", "essences", true),
+    ("Runes", "ITEM", "runes", true),
+    ("Ultimatum", "ITEM", "soul-cores", true),
+    ("Ritual", "ITEM", "omens", true),
+    ("Delirium", "ITEM", "distilled-emotions", true),
+    ("Breach", "ITEM", "breach-catalyst", true),
+    ("Expedition", "ITEM", "expedition", true),
+    ("UncutGems", "ITEM", "uncut-gems", true),
+    ("LineageSupportGems", "GEM", "lineage-support-gems", true),
+    ("Abyss", "ITEM", "abyssal-bones", true),
+    ("Idols", "ITEM", "idols", true),
+    ("Verisium", "ITEM", "verisium", true),
+    ("Forgemarks", "ITEM", "forgemarks-and-bloodmarks", true),
+    ("UniqueWeapons", "UNIQUE", "unique-weapons", false),
+    ("UniqueArmours", "UNIQUE", "unique-armours", false),
+    ("UniqueAccessories", "UNIQUE", "unique-accessories", false),
+    ("UniqueFlasks", "UNIQUE", "unique-flasks", false),
+    ("UniqueCharms", "UNIQUE", "unique-charms", false),
+    ("UniqueJewels", "UNIQUE", "unique-jewels", false),
+    ("UniqueTablets", "UNIQUE", "unique-tablets", false),
+    ("UniqueSanctumRelics", "UNIQUE", "unique-relics", false),
+    ("PrecursorTablets", "ITEM", "precursor-tablets", false),
+];
+
 const UPDATE_INTERVAL_SECS: u64 = 31 * 60;
 
 #[derive(Clone, Debug, Deserialize)]
@@ -54,6 +84,9 @@ pub struct DenseInfo {
     pub chaos: f64,
     #[serde(default)]
     pub graph: Vec<Option<f64>>,
+    /// Exact poe.ninja URL slug when provided by the API (`PoE` 2).
+    #[serde(default)]
+    pub details_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -85,22 +118,244 @@ pub struct Price {
 }
 
 pub struct NinjaDb {
+    game: Game,
     league: String,
+    /// Unit abbreviation for the base currency (`"c"` for `PoE` 1, `"ex"` or `"c"` for `PoE` 2).
+    core_unit: &'static str,
+    /// Core currency units per Divine Orb, when known from the API (`PoE` 2).
+    core_rate: Option<f64>,
     sections: Vec<Section>,
     fetched_at: std::time::Instant,
 }
 
+#[derive(Deserialize)]
+struct Poe2Core {
+    #[serde(default)]
+    rates: HashMap<String, f64>,
+}
+
+#[derive(Deserialize)]
+struct Poe2Sparkline {
+    #[serde(default)]
+    data: Vec<Option<f64>>,
+}
+
+#[derive(Deserialize)]
+struct Poe2ExchangeItem {
+    id: String,
+    name: String,
+    #[serde(rename = "detailsId", default)]
+    details_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Poe2ExchangeLine {
+    id: String,
+    #[serde(rename = "primaryValue")]
+    primary_value: f64,
+    #[serde(default)]
+    sparkline: Option<Poe2Sparkline>,
+}
+
+#[derive(Deserialize)]
+struct Poe2ExchangeResponse {
+    #[serde(default)]
+    core: Option<Poe2Core>,
+    #[serde(default)]
+    items: Vec<Poe2ExchangeItem>,
+    #[serde(default)]
+    lines: Vec<Poe2ExchangeLine>,
+}
+
+#[derive(Deserialize)]
+struct Poe2StashLine {
+    name: String,
+    #[serde(rename = "baseType", default)]
+    base_type: Option<String>,
+    #[serde(rename = "detailsId", default)]
+    details_id: Option<String>,
+    #[serde(rename = "primaryValue")]
+    primary_value: f64,
+    #[serde(rename = "sparkLine", default)]
+    sparkline: Option<Poe2Sparkline>,
+}
+
+#[derive(Deserialize)]
+struct Poe2StashResponse {
+    #[serde(default)]
+    core: Option<Poe2Core>,
+    #[serde(default)]
+    lines: Vec<Poe2StashLine>,
+}
+
 impl NinjaDb {
     pub async fn fetch(client: &reqwest::Client, league: &str) -> Result<Self> {
-        let response = client
-            .get("https://poe.ninja/poe1/api/economy/current/dense/overviews")
-            .query(&[("league", league), ("language", "en")])
-            .send()
-            .await?;
-        if !response.status().is_success() {
-            bail!("poe.ninja request failed: HTTP {}", response.status());
+        Self::fetch_for(Game::Poe1, client, league, None).await
+    }
+
+    pub async fn fetch_for(
+        game: Game,
+        client: &reqwest::Client,
+        league: &str,
+        core_currency: Option<&str>,
+    ) -> Result<Self> {
+        match game {
+            Game::Poe1 => {
+                let response = client
+                    .get("https://poe.ninja/poe1/api/economy/current/dense/overviews")
+                    .query(&[("league", league), ("language", "en")])
+                    .send()
+                    .await?;
+                if !response.status().is_success() {
+                    bail!("poe.ninja request failed: HTTP {}", response.status());
+                }
+                Self::from_json(league, &response.bytes().await?)
+            }
+            Game::Poe2 => Self::fetch_poe2(client, league, core_currency).await,
         }
-        Self::from_json(league, &response.bytes().await?)
+    }
+
+    async fn fetch_poe2(client: &reqwest::Client, league: &str, core_currency: Option<&str>) -> Result<Self> {
+        let mut set = tokio::task::JoinSet::new();
+        for (idx, &(kind, _, _, is_exchange)) in POE2_OVERVIEWS.iter().enumerate() {
+            let client = client.clone();
+            let league = league.to_string();
+            let endpoint = if is_exchange {
+                "https://poe.ninja/poe2/api/economy/exchange/current/overview"
+            } else {
+                "https://poe.ninja/poe2/api/economy/stash/current/item/overview"
+            };
+            set.spawn(async move {
+                let resp = client
+                    .get(endpoint)
+                    .query(&[("league", league.as_str()), ("type", kind)])
+                    .send()
+                    .await
+                    .ok()?;
+                if !resp.status().is_success() {
+                    return None;
+                }
+                let bytes = resp.bytes().await.ok()?;
+                Some((idx, bytes))
+            });
+        }
+
+        let mut raw: Vec<Option<Vec<u8>>> = vec![None; POE2_OVERVIEWS.len()];
+        while let Some(res) = set.join_next().await {
+            if let Ok(Some((idx, bytes))) = res {
+                if let Some(slot) = raw.get_mut(idx) {
+                    *slot = Some(bytes.to_vec());
+                }
+            }
+        }
+        if raw.iter().all(Option::is_none) {
+            bail!("poe.ninja poe2 requests all failed");
+        }
+        Self::from_poe2_overviews(league, core_currency, &raw)
+    }
+
+    /// Parses `PoE` 2 overview responses indexed in `POE2_OVERVIEWS` order.
+    pub fn from_poe2_overviews(league: &str, core_currency: Option<&str>, raw: &[Option<Vec<u8>>]) -> Result<Self> {
+        let use_chaos = core_currency == Some("chaos");
+        let rate_key = if use_chaos { "chaos" } else { "exalted" };
+        let core_unit = if use_chaos { "c" } else { "ex" };
+
+        let mut exchange_parsed: Vec<Option<Poe2ExchangeResponse>> = Vec::with_capacity(POE2_OVERVIEWS.len());
+        let mut stash_parsed: Vec<Option<Poe2StashResponse>> = Vec::with_capacity(POE2_OVERVIEWS.len());
+        let mut core_rate: Option<f64> = None;
+
+        for (i, &(_, _, _, is_exchange)) in POE2_OVERVIEWS.iter().enumerate() {
+            let bytes = raw.get(i).and_then(Option::as_deref);
+            if is_exchange {
+                let parsed = bytes.and_then(|b| serde_json::from_slice::<Poe2ExchangeResponse>(b).ok());
+                if core_rate.is_none() {
+                    core_rate = parsed
+                        .as_ref()
+                        .and_then(|p| p.core.as_ref())
+                        .and_then(|c| c.rates.get(rate_key).copied())
+                        .filter(|&r| r > 0.0);
+                }
+                exchange_parsed.push(parsed);
+                stash_parsed.push(None);
+            } else {
+                let parsed = bytes.and_then(|b| serde_json::from_slice::<Poe2StashResponse>(b).ok());
+                if core_rate.is_none() {
+                    core_rate = parsed
+                        .as_ref()
+                        .and_then(|p| p.core.as_ref())
+                        .and_then(|c| c.rates.get(rate_key).copied())
+                        .filter(|&r| r > 0.0);
+                }
+                exchange_parsed.push(None);
+                stash_parsed.push(parsed);
+            }
+        }
+
+        let multiplier = core_rate.unwrap_or(1.0);
+        let mut sections = Vec::new();
+
+        for (i, &(_, ns, url, is_exchange)) in POE2_OVERVIEWS.iter().enumerate() {
+            let lines = if is_exchange {
+                let Some(Some(resp)) = exchange_parsed.get(i) else {
+                    continue;
+                };
+                let by_id: HashMap<&str, &Poe2ExchangeItem> =
+                    resp.items.iter().map(|it| (it.id.as_str(), it)).collect();
+                let mut out: Vec<DenseInfo> = resp
+                    .lines
+                    .iter()
+                    .filter_map(|l| {
+                        let item = by_id.get(l.id.as_str())?;
+                        Some(DenseInfo {
+                            name: item.name.clone(),
+                            variant: None,
+                            chaos: l.primary_value * multiplier,
+                            graph: l.sparkline.as_ref().map(|s| s.data.clone()).unwrap_or_default(),
+                            details_id: item.details_id.clone(),
+                        })
+                    })
+                    .collect();
+                // Currency overview doesn't list Divine Orb as a line because it's the primary currency.
+                if url == "currency" && !out.iter().any(|l| l.name == "Divine Orb") {
+                    if let Some(rate) = core_rate {
+                        out.push(DenseInfo {
+                            name: "Divine Orb".into(),
+                            variant: None,
+                            chaos: rate,
+                            graph: vec![],
+                            details_id: Some("divine-orb".into()),
+                        });
+                    }
+                }
+                out
+            } else {
+                let Some(Some(resp)) = stash_parsed.get(i) else {
+                    continue;
+                };
+                resp.lines
+                    .iter()
+                    .map(|l| DenseInfo {
+                        name: l.name.clone(),
+                        variant: l.base_type.clone().filter(|b| !b.is_empty()),
+                        chaos: l.primary_value * multiplier,
+                        graph: l.sparkline.as_ref().map(|s| s.data.clone()).unwrap_or_default(),
+                        details_id: l.details_id.clone(),
+                    })
+                    .collect()
+            };
+            if !lines.is_empty() {
+                sections.push(Section { ns, url, lines });
+            }
+        }
+
+        Ok(Self {
+            game: Game::Poe2,
+            league: league.to_string(),
+            core_unit,
+            core_rate,
+            sections,
+            fetched_at: std::time::Instant::now(),
+        })
     }
 
     pub fn from_json(league: &str, json: &[u8]) -> Result<Self> {
@@ -120,10 +375,26 @@ impl NinjaDb {
             })
             .collect();
         Ok(Self {
+            game: Game::Poe1,
             league: league.to_string(),
+            core_unit: "c",
+            core_rate: None,
             sections,
             fetched_at: std::time::Instant::now(),
         })
+    }
+
+    #[must_use]
+    pub const fn core_unit(&self) -> &'static str {
+        self.core_unit
+    }
+
+    #[must_use]
+    pub fn core_per_unit(&self) -> &'static str {
+        match self.core_unit {
+            "ex" => "per ex",
+            _ => "per c",
+        }
     }
 
     #[must_use]
@@ -136,6 +407,19 @@ impl NinjaDb {
         self.fetched_at.elapsed().as_secs() > UPDATE_INTERVAL_SECS
     }
 
+    fn item_url(&self, section_url: &str, info: &DenseInfo) -> String {
+        let slug = info
+            .details_id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| details_id(info), str::to_string);
+        let (game_seg, league_seg) = match self.game {
+            Game::Poe1 => ("poe1", league_to_url(&self.league)),
+            Game::Poe2 => ("poe2", poe2_league_to_url(&self.league)),
+        };
+        format!("https://poe.ninja/{game_seg}/economy/{league_seg}/{section_url}/{slug}")
+    }
+
     /// `findPriceByQuery`: the first entry with exactly this name and variant.
     #[must_use]
     pub fn find(&self, ns: &str, name: &str, variant: Option<&str>) -> Option<Price> {
@@ -145,15 +429,9 @@ impl NinjaDb {
                 .iter()
                 .find(|l| l.name == name && l.variant.as_deref() == variant)
             {
-                let url = format!(
-                    "https://poe.ninja/poe1/economy/{}/{}/{}",
-                    league_to_url(&self.league),
-                    section.url,
-                    details_id(info)
-                );
                 return Some(Price {
+                    url: self.item_url(section.url, info),
                     info: info.clone(),
-                    url,
                 });
             }
         }
@@ -173,19 +451,14 @@ impl NinjaDb {
                 .lines
                 .iter()
                 .map(|info| Price {
+                    url: self.item_url(section.url, info),
                     info: info.clone(),
-                    url: format!(
-                        "https://poe.ninja/poe1/economy/{}/{}/{}",
-                        league_to_url(&self.league),
-                        section.url,
-                        details_id(info)
-                    ),
                 })
                 .collect(),
         )
     }
 
-    /// Mean chaos value of every entry in `ns` whose name ends with `suffix` (None if there is none).
+    /// Mean core currency value of every entry in `ns` whose name ends with `suffix` (None if there is none).
     #[must_use]
     pub fn average_chaos_by_suffix(&self, ns: &str, suffix: &str) -> Option<f64> {
         let values: Vec<f64> = self
@@ -199,11 +472,27 @@ impl NinjaDb {
         (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
     }
 
-    /// Chaos orbs per Divine Orb, when poe.ninja has a believable value.
+    /// Core currency units per Divine Orb, when poe.ninja has a believable value.
     #[must_use]
     pub fn divine_rate(&self) -> Option<f64> {
+        if self.game == Game::Poe2 {
+            return self.core_rate.filter(|&r| r >= 5.0);
+        }
         let divine = self.find("ITEM", "Divine Orb", None)?;
         (divine.info.chaos >= 30.0).then_some(divine.info.chaos)
+    }
+}
+
+fn poe2_league_to_url(league: &str) -> String {
+    match league {
+        "Standard" => "standard".into(),
+        "Hardcore" => "hardcore".into(),
+        _ => {
+            let lower = league.to_lowercase().replace(' ', "");
+            lower
+                .strip_prefix("hc")
+                .map_or_else(|| lower.clone(), |rest| format!("{rest}hc"))
+        }
     }
 }
 

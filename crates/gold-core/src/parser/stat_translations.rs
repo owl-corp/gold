@@ -364,6 +364,48 @@ fn find_and_resolve_translation(
     Some((stat, matcher))
 }
 
+fn resolve_direct_select(
+    resolve: &StatGroupResolver,
+    stats: &[Stat],
+    mod_type: ModifierType,
+    item_category: Option<&Category>,
+) -> std::ops::ControlFlow<Option<Stat>> {
+    use std::ops::ControlFlow::{Break, Continue};
+    match resolve {
+        StatGroupResolver::Select { test } | StatGroupResolver::Filter { test } => {
+            let idx = test
+                .iter()
+                .position(|expected| {
+                    expected
+                        .as_deref()
+                        .is_some_and(|e| test_item_category(item_category, e))
+                })
+                .or_else(|| test.iter().position(std::option::Option::is_none));
+            Break(idx.and_then(|i| stats.get(i).cloned()))
+        }
+        StatGroupResolver::OnlyType { test } => {
+            let idx = test
+                .iter()
+                .position(|expected| {
+                    expected.as_ref().is_some_and(|map| {
+                        map.get(mod_type.as_str())
+                            .is_some_and(|cat| test_item_category(item_category, cat))
+                    })
+                })
+                .or_else(|| test.iter().position(std::option::Option::is_none));
+            Break(idx.and_then(|i| stats.get(i).cloned()))
+        }
+        StatGroupResolver::WithRef { .. } => Break(
+            stats
+                .iter()
+                .find(|s| s.trade.ids.contains_key(mod_type.as_str()))
+                .or_else(|| stats.first())
+                .cloned(),
+        ),
+        _ => Continue(()),
+    }
+}
+
 #[must_use]
 pub fn resolve_translation(
     group: &StatGroup,
@@ -374,18 +416,8 @@ pub fn resolve_translation(
 ) -> Option<Stat> {
     let StatGroup { resolve, stats, .. } = group;
 
-    if let StatGroupResolver::Select { test } = resolve {
-        // give priority to exact match
-        let mut idx = test.iter().position(|expected| {
-            expected
-                .as_deref()
-                .is_some_and(|e| test_item_category(item_category, e))
-        });
-        // fallback to any match (if it exists at all)
-        if idx.is_none() {
-            idx = test.iter().position(std::option::Option::is_none);
-        }
-        return idx.and_then(|i| stats.get(i).cloned());
+    if let std::ops::ControlFlow::Break(found) = resolve_direct_select(resolve, stats, mod_type, item_category) {
+        return found;
     }
 
     let on_trade: Vec<usize> = stats
@@ -454,7 +486,10 @@ pub fn resolve_translation(
             }
             Some(val_stat)
         }
-        StatGroupResolver::Select { .. } => None,
+        StatGroupResolver::Select { .. }
+        | StatGroupResolver::Filter { .. }
+        | StatGroupResolver::OnlyType { .. }
+        | StatGroupResolver::WithRef { .. } => None,
     }
 }
 

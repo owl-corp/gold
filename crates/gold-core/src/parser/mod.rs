@@ -12,14 +12,14 @@ pub mod modifiers;
 pub mod stat_translations;
 
 use self::advanced::{
-    group_lines_by_mod, is_mod_info_line, parse_mod_info_line, parse_mod_type, ModifierInfo, ParsedModifier,
-    ENCHANT_LINE, IMPLICIT_LINE, SCOURGE_LINE,
+    group_lines_by_mod, is_mod_info_line, parse_mod_info_line, parse_mod_type, strip_mod_line_tags, ModifierInfo,
+    ParsedModifier, DESECRATED_LINE, ENCHANT_LINE, FRACTURED_LINE, IMPLICIT_LINE, RUNE_LINE, SCOURGE_LINE,
 };
 use self::item::{
     HeistBlueprint, HeistContract, ItemInfluence, ItemRarity, ParsedItem, Sockets, StackSize, UnknownModifier,
     INCURSION_OBSTRUCTED, INCURSION_OPEN,
 };
-use self::meta::{is, is_jewellery, known, Category, ItemCategory};
+use self::meta::{is, is_gem, is_jewellery, known, Category, ItemCategory};
 use self::modifiers::{sum_stats_by_mod_type, ModifierMechanic, ModifierType};
 use self::stat_translations::{
     lines_to_stat_strings, roll_or_minmax_avg, try_parse_translation, ParsedStat, Roll, RollGeneration, StatString,
@@ -111,6 +111,7 @@ use Parser::{Named, Plain, PlainNamed, PlainVirtual, Repeat, Section, Virtual};
 const PARSERS: &[Parser] = &[
     Plain(parse_unidentified),
     PlainNamed(parse_superior),
+    PlainNamed(parse_exceptional),
     PlainNamed(parse_foulborn),
     PlainNamed(parse_vestigial),
     Plain(parse_synthesised),
@@ -126,15 +127,19 @@ const PARSERS: &[Parser] = &[
     Plain(parse_vaal_gem),
     Plain(parse_armour),
     Plain(parse_weapon),
+    Plain(parse_spirit),
     Section(parse_accessory),
     Plain(parse_flask),
     Plain(parse_tincture),
     Section(parse_stack_size),
     Plain(parse_corrupted),
+    Plain(parse_sanctified),
+    Plain(parse_fractured_item),
     Plain(parse_imbued_gem),
     Plain(parse_foil),
     Plain(parse_influence),
     Section(parse_map),
+    Plain(parse_waystone),
     Section(parse_sockets),
     Plain(parse_heist_contract),
     Plain(parse_heist_blueprint),
@@ -149,8 +154,8 @@ const PARSERS: &[Parser] = &[
     Section(parse_mercenary),
     Repeat(3, parse_logbook_area),
     Repeat(6, parse_mercenary_gems),
-    // enchant, scourge, implicit, explicit
-    Repeat(4, parse_modifiers),
+    // enchant, scourge, rune, skill, implicit, explicit
+    Repeat(6, parse_modifiers),
     PlainVirtual(augment_modifiers),
     PlainVirtual(transform_to_legacy_modifiers),
     PlainVirtual(parse_fractured),
@@ -654,13 +659,96 @@ fn parse_influence(d: &GameData, section: &[&str], item: &mut ParsedItem) -> Sec
 }
 
 fn parse_corrupted(d: &GameData, section: &[&str], item: &mut ParsedItem) -> SectionResult {
-    if first_is(section, &d.cs.CORRUPTED) || first_is(section, &d.cs.TWICE_CORRUPTED) {
+    if first_is(section, &d.cs.CORRUPTED)
+        || first_is(section, &d.cs.TWICE_CORRUPTED)
+        || first_is(section, &d.cs.DOUBLE_CORRUPTED)
+    {
         item.status.is_corrupted = true;
         return Parsed;
     } else if first_is(section, &d.cs.UNMODIFIABLE) {
         item.status.is_corrupted = true;
         item.status.is_unmodifiable = true;
         return Parsed;
+    }
+    Skipped
+}
+
+fn parse_sanctified(d: &GameData, section: &[&str], item: &mut ParsedItem) -> SectionResult {
+    if first_is(section, &d.cs.SANCTIFIED) {
+        item.status.is_sanctified = true;
+        return Parsed;
+    }
+    Skipped
+}
+
+fn parse_fractured_item(d: &GameData, section: &[&str], item: &mut ParsedItem) -> SectionResult {
+    if first_is(section, &d.cs.FRACTURED_ITEM) {
+        item.mod_marks.is_fractured = true;
+        return Parsed;
+    }
+    Skipped
+}
+
+fn parse_waystone(d: &GameData, section: &[&str], item: &mut ParsedItem) -> SectionResult {
+    if d.game != crate::Game::Poe2 {
+        return ParserSkipped;
+    }
+    let cs = &d.cs;
+    let mut parsed = false;
+    for line in section {
+        if let Some(v) = after(line, &cs.WAYSTONE_TIER) {
+            item.map.tier = js::parse_int(v);
+            parsed = true;
+        } else if let Some(v) = after(line, &cs.WAYSTONE_MONSTER_LEVEL) {
+            item.map.area_level = js::parse_int(v);
+            parsed = true;
+        } else if let Some(v) = after(line, &cs.WAYSTONE_REVIVES) {
+            item.map.revives = js::parse_int(v);
+            parsed = true;
+        } else if let Some(v) = after(line, &cs.WAYSTONE_PACK_SIZE) {
+            item.map.pack_size = js::parse_int(v);
+            parsed = true;
+        } else if let Some(v) = after(line, &cs.WAYSTONE_MAGIC_MONSTERS) {
+            item.map.magic_monsters = js::parse_int(v);
+            parsed = true;
+        } else if let Some(v) = after(line, &cs.WAYSTONE_RARE_MONSTERS) {
+            item.map.rare_monsters = js::parse_int(v);
+            parsed = true;
+        } else if let Some(v) = after(line, &cs.WAYSTONE_DROP_CHANCE) {
+            item.map.waystone_drop_chance = js::parse_int(v);
+            parsed = true;
+        } else if let Some(v) = after(line, &cs.WAYSTONE_RARITY) {
+            item.map.item_rarity = js::parse_int(v);
+            parsed = true;
+        }
+    }
+    if parsed {
+        if item.map.tier.is_none() {
+            if let Some(tier) = item
+                .info
+                .extra
+                .get("map")
+                .and_then(|m| m.get("tier"))
+                .and_then(serde_json::Value::as_i64)
+            {
+                item.map.tier = Some(tier);
+            }
+        }
+        Parsed
+    } else {
+        Skipped
+    }
+}
+
+fn parse_spirit(d: &GameData, section: &[&str], item: &mut ParsedItem) -> SectionResult {
+    if d.game != crate::Game::Poe2 {
+        return ParserSkipped;
+    }
+    for line in section {
+        if let Some(v) = after(line, &d.cs.BASE_SPIRIT) {
+            item.armour.spirit = js::parse_int(v);
+            return Parsed;
+        }
     }
     Skipped
 }
@@ -677,7 +765,13 @@ fn parse_foil(d: &GameData, section: &[&str], item: &mut ParsedItem) -> SectionR
 }
 
 fn parse_unidentified(d: &GameData, section: &[&str], item: &mut ParsedItem) -> SectionResult {
-    if first_is(section, &d.cs.UNIDENTIFIED) {
+    if let Some(re) = &d.cs.UNIDENTIFIED_RE {
+        if let Some(m) = section.first().and_then(|l| re.captures(l)) {
+            item.status.is_unidentified = true;
+            item.status.unidentified_tier = m.name("tier").and_then(|t| js::int(t.as_str()));
+            return Parsed;
+        }
+    } else if first_is(section, &d.cs.UNIDENTIFIED) {
         item.status.is_unidentified = true;
         return Parsed;
     }
@@ -723,16 +817,16 @@ fn parse_vaal_gem(d: &GameData, section: &[&str], item: &mut ParsedItem) -> Sect
 }
 
 fn parse_gem(d: &GameData, section: &[&str], item: &mut ParsedItem) -> SectionResult {
-    if !is(&item.category, ItemCategory::Gem) {
+    if !known(&item.category).is_some_and(is_gem) {
         return ParserSkipped;
     }
-    if let Some(v) = section.get(1).and_then(|l| after(l, &d.cs.GEM_LEVEL)) {
-        // "Level: 20 (Max)"
-        item.gem.level = js::parse_int(v);
-
-        parse_quality_nested(d, section, item);
-
-        return Parsed;
+    for line in section {
+        if let Some(v) = after(line, &d.cs.GEM_LEVEL) {
+            // "Level: 20 (Max)"
+            item.gem.level = js::parse_int(v);
+            parse_quality_nested(d, section, item);
+            return Parsed;
+        }
     }
     Skipped
 }
@@ -787,9 +881,28 @@ fn parse_sockets(d: &GameData, section: &[&str], item: &mut ParsedItem) -> Resul
     if let Some(v) = after(s0(section)?, &d.cs.SOCKETS) {
         let sockets = v.trim_end();
 
+        if d.game == crate::Game::Poe2 {
+            let is_gem_item = known(&item.category).is_some_and(is_gem);
+            let count = if is_gem_item {
+                sockets.chars().filter(|c| !matches!(c, ' ' | '-')).count()
+            } else {
+                sockets.matches('S').count()
+            };
+            let count = i64::try_from(count).unwrap_or(i64::MAX);
+            item.sockets = Some(Sockets {
+                white: 0,
+                linked: None,
+                rune: (!is_gem_item).then_some(count),
+                gem: is_gem_item.then_some(count),
+            });
+            return Ok(Parsed);
+        }
+
         let mut result = Sockets {
             white: i64::try_from(sockets.matches('W').count()).unwrap_or(i64::MAX),
             linked: None,
+            rune: None,
+            gem: None,
         };
 
         let pattern: String = sockets
@@ -839,10 +952,12 @@ fn parse_armour(d: &GameData, section: &[&str], item: &mut ParsedItem) -> Sectio
             item.armour.ev = js::parse_int(v);
         } else if let Some(v) = after(line, &cs.ENERGY_SHIELD) {
             item.armour.es = js::parse_int(v);
-        } else if let Some(v) = after(line, &cs.TAG_WARD) {
+        } else if let Some(v) = after(line, &cs.TAG_WARD).or_else(|| after(line, &cs.RUNIC_WARD)) {
             item.armour.ward = js::parse_int(v);
         } else if let Some(v) = after(line, &cs.BLOCK_CHANCE) {
             item.armour.block = js::parse_int(v);
+        } else if let Some(v) = after(line, &cs.BASE_SPIRIT) {
+            item.armour.spirit = js::parse_int(v);
         } else {
             continue;
         }
@@ -878,7 +993,16 @@ fn parse_weapon(d: &GameData, section: &[&str], item: &mut ParsedItem) -> Sectio
         } else if let Some(v) = after(line, &cs.PHYSICAL_DAMAGE) {
             item.weapon.physical = Some(range_avg(v));
         } else if let Some(v) = after(line, &cs.ELEMENTAL_DAMAGE) {
-            item.weapon.elemental = Some(v.split(", ").map(range_avg).fold(0.0, |sum, x| sum + x));
+            let ele = v.split(", ").map(range_avg).fold(0.0, |sum, x| sum + x);
+            item.weapon.elemental = Some(item.weapon.elemental.unwrap_or(0.0) + ele);
+        } else if let Some(v) = after(line, &cs.FIRE_DAMAGE)
+            .or_else(|| after(line, &cs.COLD_DAMAGE))
+            .or_else(|| after(line, &cs.LIGHTNING_DAMAGE))
+        {
+            let ele = v.split(", ").map(range_avg).fold(0.0, |sum, x| sum + x);
+            item.weapon.elemental = Some(item.weapon.elemental.unwrap_or(0.0) + ele);
+        } else if let Some(v) = after(line, &cs.RELOAD_SPEED) {
+            item.weapon.reload = Some(js::parse_float(v));
         } else {
             continue;
         }
@@ -1072,9 +1196,16 @@ fn parse_modifiers(d: &GameData, section: &[&str], item: &mut ParsedItem) -> Res
         return Ok(ParserSkipped);
     }
 
-    let recognized = section
-        .iter()
-        .find(|l| l.ends_with(ENCHANT_LINE) || l.ends_with(SCOURGE_LINE) || is_mod_info_line(l));
+    let recognized = section.iter().find(|l| {
+        l.ends_with(ENCHANT_LINE)
+            || l.ends_with(SCOURGE_LINE)
+            || (d.game == crate::Game::Poe2
+                && (l.ends_with(RUNE_LINE)
+                    || l.ends_with(DESECRATED_LINE)
+                    || l.ends_with(FRACTURED_LINE)
+                    || l.starts_with(&d.cs.GRANTS_SKILL)))
+            || is_mod_info_line(l)
+    });
     let Some(recognized) = recognized else {
         return Ok(Skipped);
     };
@@ -1082,8 +1213,23 @@ fn parse_modifiers(d: &GameData, section: &[&str], item: &mut ParsedItem) -> Res
     if is_mod_info_line(recognized) {
         for group in group_lines_by_mod(section) {
             let mut mod_info = parse_mod_info_line(&d.cs, &group.mod_line)?;
-            let veiled = group
-                .stat_lines
+            let (tag_type, stat_lines) = if d.game == crate::Game::Poe2 {
+                strip_mod_line_tags(&group.stat_lines)
+            } else {
+                (None, group.stat_lines)
+            };
+            if let Some(ty) = tag_type {
+                if mod_info.type_ == ModifierType::Explicit {
+                    mod_info.type_ = ty;
+                }
+            }
+            if d.game == crate::Game::Poe2
+                && is(&item.category, ItemCategory::Relic)
+                && mod_info.type_ == ModifierType::Explicit
+            {
+                mod_info.type_ = ModifierType::Sanctum;
+            }
+            let veiled = stat_lines
                 .first()
                 .is_some_and(|l| *l == d.cs.VEILED_PREFIX || *l == d.cs.VEILED_SUFFIX);
             if veiled {
@@ -1092,7 +1238,7 @@ fn parse_modifiers(d: &GameData, section: &[&str], item: &mut ParsedItem) -> Res
             }
             parse_stats_from_mod(
                 d,
-                &group.stat_lines,
+                &stat_lines,
                 item,
                 ParsedModifier {
                     info: mod_info,
@@ -1100,6 +1246,17 @@ fn parse_modifiers(d: &GameData, section: &[&str], item: &mut ParsedItem) -> Res
                 },
             )?;
         }
+    } else if d.game == crate::Game::Poe2 && recognized.starts_with(&d.cs.GRANTS_SKILL) {
+        let lines: Vec<String> = section.iter().map(|s| (*s).to_string()).collect();
+        parse_stats_from_mod(
+            d,
+            &lines,
+            item,
+            ParsedModifier {
+                info: ModifierInfo::new(ModifierType::Skill),
+                stats: vec![],
+            },
+        )?;
     } else {
         let (mod_type, lines) = parse_mod_type(section)?;
         parse_stats_from_mod(
@@ -1237,6 +1394,22 @@ fn parse_superior(d: &GameData, item: &mut ParsedItem, scratch: &mut Scratch) {
     };
     if applies {
         if let Some(m) = d.cs.ITEM_SUPERIOR.captures(&scratch.name) {
+            scratch.name = m[1].to_string();
+        }
+    }
+}
+
+fn parse_exceptional(d: &GameData, item: &mut ParsedItem, scratch: &mut Scratch) {
+    if d.game != crate::Game::Poe2 {
+        return;
+    }
+    let applies = match item.rarity {
+        Some(ItemRarity::Normal) => true,
+        Some(ItemRarity::Magic | ItemRarity::Rare | ItemRarity::Unique) => item.status.is_unidentified,
+        None => false,
+    };
+    if applies {
+        if let Some(m) = d.cs.ITEM_EXCEPTIONAL.captures(&scratch.name) {
             scratch.name = m[1].to_string();
         }
     }

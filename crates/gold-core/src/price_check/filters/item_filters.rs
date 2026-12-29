@@ -6,9 +6,9 @@ use super::{
 use crate::data::{BaseType, GameData};
 use crate::leagues::PERMANENT_SC;
 use crate::parser::item::{ItemRarity, ParsedItem};
-use crate::parser::meta::{is, is_armour, is_jewellery, is_weapon, known, ItemCategory};
+use crate::parser::meta::{is, is_armour, is_gem, is_jewellery, is_weapon, known, ItemCategory};
 use crate::parser::modifiers::ModifierType;
-use crate::price_check::trade::category_to_trade_id;
+use crate::price_check::trade::category_to_trade_id_for;
 use crate::price_check::{ceil_to_bracket, floor_to_bracket};
 
 #[derive(Clone, Debug)]
@@ -31,10 +31,21 @@ fn cat(item: &ParsedItem) -> Option<ItemCategory> {
 
 /// Categories whose items are "consumable" crafting bases rather than equipment.
 const fn is_consumable_craftable(c: Option<ItemCategory>) -> bool {
-    use ItemCategory::{Chart, ExpeditionLogbook, HeistBlueprint, HeistContract, Invitation, Map, MemoryLine};
+    use ItemCategory::{
+        Chart, ExpeditionLogbook, HeistBlueprint, HeistContract, Invitation, Map, MemoryLine, Tablet, Waystone,
+    };
     matches!(
         c,
-        Some(Map | HeistBlueprint | HeistContract | Invitation | MemoryLine | ExpeditionLogbook | Chart)
+        Some(
+            Map | Waystone
+                | Tablet
+                | HeistBlueprint
+                | HeistContract
+                | Invitation
+                | MemoryLine
+                | ExpeditionLogbook
+                | Chart
+        )
     )
 }
 
@@ -175,7 +186,7 @@ fn apply_item_search(
     filters: &mut ItemFilters,
 ) -> anyhow::Result<()> {
     let info = &item.info;
-    if is(&item.category, ItemCategory::Map) {
+    if is(&item.category, ItemCategory::Map) || is(&item.category, ItemCategory::Waystone) {
         apply_map_search(data, item, opts, filters)?;
     } else if info.ref_name == "Expedition Logbook" {
         filters.search_exact = exact_search(info, opts);
@@ -205,7 +216,7 @@ fn apply_item_search(
         };
     } else {
         filters.search_exact = exact_search(info, opts);
-        if let Some(c) = cat(item).filter(|c| category_to_trade_id(*c).is_some()) {
+        if let Some(c) = cat(item).filter(|c| category_to_trade_id_for(data.game, *c).is_some()) {
             use ItemCategory::{Charm, ClusterJewel, Graft, HeistBlueprint, HeistContract, Idol, SanctumRelic};
             let disabled = match c {
                 ClusterJewel | Idol | Graft | HeistBlueprint => true,
@@ -254,6 +265,9 @@ fn apply_quality_corruption_rarity(item: &ParsedItem, opts: &CreateOptions, filt
 
     if let Some(linked) = item.sockets.as_ref().and_then(|s| s.linked) {
         filters.linked_sockets = Some(FilterNumeric::new(linked, false));
+    }
+    if let Some(rune) = item.sockets.as_ref().and_then(|s| s.rune).filter(|&n| n > 0) {
+        filters.rune_sockets = Some(FilterNumeric::new(rune, true));
     }
 
     let for_adorned_jewel = item.rarity == Some(ItemRarity::Magic)
@@ -437,6 +451,10 @@ fn blank_filters(opts: &CreateOptions) -> ItemFilters {
         veiled: None,
         area_level: None,
         sentinel_charge: None,
+        rune_sockets: None,
+        gem_sockets: None,
+        sanctified: None,
+        unidentified_tier: None,
         trade: TradeFilters {
             currency: opts.currency.clone(),
             league: opts.league.clone(),
@@ -447,12 +465,11 @@ fn blank_filters(opts: &CreateOptions) -> ItemFilters {
 }
 
 pub fn create_filters(data: &GameData, item: &ParsedItem, opts: &CreateOptions) -> anyhow::Result<ItemFilters> {
-    use ItemCategory::{Chart, HeistBlueprint, HeistContract};
     let info = &item.info;
     let mut filters = blank_filters(opts);
 
     if (info.craftable.is_none() || is_consumable_craftable(cat(item))) && item.rarity != Some(ItemRarity::Unique) {
-        if opts.currency.is_none() {
+        if opts.currency.is_none() && data.game == crate::Game::Poe1 {
             filters.trade.currency = Some("chaos_divine".into());
         }
         if info.ref_name != "Mercenary Warrant" {
@@ -460,7 +477,7 @@ pub fn create_filters(data: &GameData, item: &ParsedItem, opts: &CreateOptions) 
         }
     }
 
-    if is(&item.category, ItemCategory::Gem) {
+    if known(&item.category).is_some_and(is_gem) {
         return create_gem_filters(data, item, filters, opts);
     }
     if is(&item.category, ItemCategory::CapturedBeast) {
@@ -510,7 +527,13 @@ pub fn create_filters(data: &GameData, item: &ParsedItem, opts: &CreateOptions) 
     apply_quality_corruption_rarity(item, opts, &mut filters);
     apply_toggles(item, opts, &mut filters);
     apply_item_level(item, opts, &mut filters);
+    apply_status_and_area_filters(data, item, &mut filters);
 
+    Ok(filters)
+}
+
+fn apply_status_and_area_filters(data: &GameData, item: &ParsedItem, filters: &mut ItemFilters) {
+    use ItemCategory::{Chart, HeistBlueprint, HeistContract};
     if item.status.is_unidentified {
         filters.unidentified = Some(Unidentified {
             value: true,
@@ -536,7 +559,7 @@ pub fn create_filters(data: &GameData, item: &ParsedItem, opts: &CreateOptions) 
         }
     }
 
-    if item.rarity == Some(ItemRarity::Unique) {
+    if data.game == crate::Game::Poe1 && item.rarity == Some(ItemRarity::Unique) {
         filters.foulborn = Some(Value {
             value: item.mod_marks.is_foulborn,
         });
@@ -545,11 +568,16 @@ pub fn create_filters(data: &GameData, item: &ParsedItem, opts: &CreateOptions) 
         });
     }
 
+    if item.status.is_sanctified {
+        filters.sanctified = Some(DisabledOnly { disabled: false });
+    }
+    if let Some(tier) = item.status.unidentified_tier {
+        filters.unidentified_tier = Some(FilterNumeric::new(tier, false));
+    }
+
     if matches!(cat(item), Some(HeistContract | HeistBlueprint | Chart)) && item.rarity != Some(ItemRarity::Unique) {
         filters.area_level = item.map.area_level.map(|l| FilterNumeric::new(l, false));
     }
-
-    Ok(filters)
 }
 
 fn create_gem_filters(
@@ -612,6 +640,10 @@ fn create_gem_filters(
         } else {
             FilterNumeric::new(quality, false)
         });
+    }
+
+    if let Some(gem_sockets) = item.sockets.as_ref().and_then(|s| s.gem).filter(|&n| n > 0) {
+        filters.gem_sockets = Some(FilterNumeric::new(gem_sockets, gem_sockets < 3));
     }
 
     Ok(filters)

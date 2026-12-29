@@ -1,6 +1,6 @@
 # Gold
 
-A native Wayland/Hyprland price checker for Path of Exile 1. Press a hotkey while hovering an item to get its price from the trade site and poe.ninja.
+A native Wayland/Hyprland price checker for Path of Exile 1 and 2. Press a hotkey while hovering an item to get its price from the trade site and poe.ninja.
 
 ## Install
 
@@ -41,6 +41,11 @@ default_currency = "divine"   # price listings in one currency (trade site id); 
 collapse_listings = "api"     # "api" (the site hides duplicate listings) or "app" (show all)
 activate_stock_filter = false # filter stacked currency by stack size
 account_name = "Name"         # marks your own listings in the results
+
+[poe2]
+league = "Standard"           # default: the current PoE 2 challenge league
+default_currency = "exalted"  # default: any
+core_currency = "exalted"     # "exalted" (default) or "chaos" for poe.ninja prices
 ```
 
 Not supported yet: expedition logbooks.

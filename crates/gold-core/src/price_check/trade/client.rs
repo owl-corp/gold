@@ -96,6 +96,7 @@ pub struct PricingResult {
 }
 
 pub struct TradeClient {
+    game: crate::Game,
     http: crate::http::Client,
     search: Rules,
     exchange: Rules,
@@ -107,7 +108,13 @@ pub struct TradeClient {
 impl TradeClient {
     #[must_use]
     pub fn new(http: crate::http::Client, api_latency: Duration) -> Self {
+        Self::for_game(crate::Game::Poe1, http, api_latency)
+    }
+
+    #[must_use]
+    pub fn for_game(game: crate::Game, http: crate::http::Client, api_latency: Duration) -> Self {
         Self {
+            game,
             http,
             search: Rules::default(),
             exchange: Rules::default(),
@@ -158,9 +165,12 @@ impl TradeClient {
         rules.wait().await;
 
         let mut url = reqwest::Url::parse(TRADE_HOST)?;
-        url.path_segments_mut()
-            .map_err(|()| anyhow!("bad url"))?
-            .extend(["api", "trade", kind, league]);
+        url.path_segments_mut().map_err(|()| anyhow!("bad url"))?.extend([
+            "api",
+            self.game.trade_api_segment(),
+            kind,
+            league,
+        ]);
         let response = self
             .http
             .post(url)
@@ -206,7 +216,11 @@ impl TradeClient {
         } else {
             self.fetch.wait().await;
 
-            let url = format!("{TRADE_HOST}/api/trade/fetch/{}?query={query_id}", ids.join(","));
+            let url = format!(
+                "{TRADE_HOST}/api/{}/fetch/{}?query={query_id}",
+                self.game.trade_api_segment(),
+                ids.join(",")
+            );
             let response = self.http.get(url).send().await?;
             self.adjust(&self.fetch, response.headers());
 

@@ -22,6 +22,7 @@
               ./crates
               ./quickshell
               ./assets/en
+              ./assets/poe2/en
             ];
           };
           cargoLock.lockFile = ./Cargo.lock;
@@ -30,8 +31,9 @@
           nativeBuildInputs = [ pkgs.makeWrapper ];
 
           postInstall = ''
-            mkdir -p $out/share/gold/data/en $out/share/gold/quickshell
+            mkdir -p $out/share/gold/data/en $out/share/gold/data/poe2/en $out/share/gold/quickshell
             cp assets/en/{client_strings.json,items.ndjson,stats.ndjson} $out/share/gold/data/en/
+            cp assets/poe2/en/{client_strings.json,items.ndjson,stats.ndjson} $out/share/gold/data/poe2/en/
             cp quickshell/GoldOverlay.qml $out/share/gold/quickshell/
             wrapProgram $out/bin/gold --prefix PATH : ${nixpkgs.lib.makeBinPath [ pkgs.wl-clipboard ]}
           '';

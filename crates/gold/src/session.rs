@@ -40,6 +40,7 @@ pub enum SearchState {
 
 pub struct Session {
     pub epoch: u64,
+    pub game: gold_core::Game,
     pub item: ParsedItem,
     pub place: Placement,
     pub presets: Vec<FilterPreset>,

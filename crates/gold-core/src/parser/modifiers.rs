@@ -19,6 +19,11 @@ pub enum ModifierType {
     Veiled,
     Fractured,
     Imbued,
+    // PoE 2
+    Rune,
+    Desecrated,
+    Skill,
+    Sanctum,
 }
 
 impl ModifierType {
@@ -36,6 +41,10 @@ impl ModifierType {
             Self::Veiled => "veiled",
             Self::Fractured => "fractured",
             Self::Imbued => "imbued",
+            Self::Rune => "rune",
+            Self::Desecrated => "desecrated",
+            Self::Skill => "skill",
+            Self::Sanctum => "sanctum",
         }
     }
 }

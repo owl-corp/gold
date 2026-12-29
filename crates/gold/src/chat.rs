@@ -10,14 +10,14 @@ const AUTO_CLEAR: [char; 6] = ['#', '%', '@', '$', '&', '/'];
 const RESTORE_AFTER: Duration = Duration::from_millis(120);
 const CTRL: &str = "Control_L";
 
-pub async fn type_in_chat(text: &str, send: bool) -> Result<()> {
+pub async fn type_in_chat(game: gold_core::Game, text: &str, send: bool) -> Result<()> {
     let _guard = clipboard::BUSY
         .try_lock()
         .ok()
         .ok_or_else(|| anyhow!("the clipboard is busy with another command"))?;
     let saved = clipboard::read_text().await;
 
-    let result = keys(text, send).await;
+    let result = keys(game, text, send).await;
 
     // After a sent message the old clipboard stays replaced: if the game is slow and pastes
     // late, that must not put what the user had copied (a password, say) into public chat.
@@ -29,35 +29,35 @@ pub async fn type_in_chat(text: &str, send: bool) -> Result<()> {
     result
 }
 
-async fn keys(text: &str, send: bool) -> Result<()> {
+async fn keys(game: gold_core::Game, text: &str, send: bool) -> Result<()> {
     if let Some(rest) = text.strip_prefix(PLACEHOLDER_LAST) {
         // the character after "@last" (normally a space) is dropped
         clipboard::write_text(rest.get(1..).unwrap_or("")).await?;
-        hypr::send_combo(CTRL, "Return").await?;
+        hypr::send_combo(game, CTRL, "Return").await?;
     } else if let Some(rest) = text.strip_suffix(PLACEHOLDER_LAST) {
         clipboard::write_text(rest).await?;
-        hypr::send_combo(CTRL, "Return").await?;
-        hypr::tap("Home").await?;
+        hypr::send_combo(game, CTRL, "Return").await?;
+        hypr::tap(game, "Home").await?;
         // pressed twice because a controller needs a second press to focus the input
-        hypr::tap("Home").await?;
-        hypr::tap("Delete").await?;
+        hypr::tap(game, "Home").await?;
+        hypr::tap(game, "Delete").await?;
     } else {
         clipboard::write_text(text).await?;
-        hypr::tap("Return").await?;
+        hypr::tap(game, "Return").await?;
         if !text.starts_with(AUTO_CLEAR) {
-            hypr::send_combo(CTRL, "a").await?;
+            hypr::send_combo(game, CTRL, "a").await?;
         }
     }
 
-    hypr::send_combo(CTRL, "v").await?;
+    hypr::send_combo(game, CTRL, "v").await?;
 
     if send {
-        hypr::tap("Return").await?;
+        hypr::tap(game, "Return").await?;
         // restore the last chat
-        hypr::tap("Return").await?;
-        hypr::tap("Up").await?;
-        hypr::tap("Up").await?;
-        hypr::tap("Escape").await?;
+        hypr::tap(game, "Return").await?;
+        hypr::tap(game, "Up").await?;
+        hypr::tap(game, "Up").await?;
+        hypr::tap(game, "Escape").await?;
     }
     Ok(())
 }

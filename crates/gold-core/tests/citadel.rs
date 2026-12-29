@@ -27,10 +27,9 @@ fn truncated_citadel_implicit_is_parsed() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let data = GameData::load_with_extra(&root.join("../../assets"), None).unwrap();
     let value = serde_json::to_value(parse_clipboard(&data, ITEM).unwrap()).unwrap();
-    let found = value["statsByType"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|s| s["type"] == "implicit" && s["stat"]["trade"]["ids"]["implicit"][0] == "implicit.stat_2563183002|4");
+    let found =
+        value["statsByType"].as_array().unwrap().iter().any(|s| {
+            s["type"] == "implicit" && s["stat"]["trade"]["ids"]["implicit"][0] == "implicit.stat_2563183002|4"
+        });
     assert!(found, "{value}");
 }

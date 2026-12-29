@@ -1,9 +1,10 @@
 //! The trade site search request.
 //!
 //! Not ported yet: "not"/"one of" filter groups.
-use super::category_to_trade_id;
+use super::category_to_trade_id_for;
 use crate::data::{GameData, StatOrGroup};
 use crate::price_check::filters::{ItemFilters, StatFilter, INTERNAL_TRADE_IDS};
+use crate::Game;
 use anyhow::{anyhow, Result};
 use serde::Serialize;
 use std::hash::{Hash, Hasher};
@@ -89,6 +90,40 @@ pub struct TypeFilters {
     pub rarity: Option<Opt>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<Opt>,
+    // PoE 2 puts ilvl and quality under type_filters
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ilvl: Option<Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quality: Option<Range>,
+}
+
+/// `PoE` 2 combines armour and weapon filters into `equipment_filters`.
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq, Hash)]
+pub struct EquipmentFilters {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ar: Option<Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ev: Option<Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub es: Option<Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub block: Option<Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dps: Option<Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pdps: Option<Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edps: Option<Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crit: Option<Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aps: Option<Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rune_sockets: Option<Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spirit: Option<Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reload_time: Option<Range>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq, Hash)]
@@ -119,6 +154,15 @@ pub struct MiscFilters {
     pub stack_size: Option<Range>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory_level: Option<Range>,
+    // PoE 2
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gem_sockets: Option<Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sanctified: Option<Opt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unidentified_tier: Option<Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub area_level: Option<Range>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq, Hash)]
@@ -239,6 +283,8 @@ pub struct QueryFilters {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weapon_filters: Option<Group<WeaponFilters>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub equipment_filters: Option<Group<EquipmentFilters>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub heist_filters: Option<Group<HeistFilters>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sentinel_filters: Option<Group<SentinelFilters>>,
@@ -266,6 +312,9 @@ impl QueryFilters {
     fn weapon(&mut self) -> &mut WeaponFilters {
         &mut self.weapon_filters.get_or_insert_default().filters
     }
+    fn equipment(&mut self) -> &mut EquipmentFilters {
+        &mut self.equipment_filters.get_or_insert_default().filters
+    }
     fn heist(&mut self) -> &mut HeistFilters {
         &mut self.heist_filters.get_or_insert_default().filters
     }
@@ -275,7 +324,24 @@ impl QueryFilters {
 
     /// The range a property-style trade id (armour, dps, ...) writes into, and the default for
     /// a missing minimum. The range exists (possibly empty) even when nothing is written to it.
-    fn internal_range(&mut self, id: &str) -> Option<(&mut Range, Option<f64>)> {
+    fn internal_range(&mut self, game: Game, id: &str) -> Option<(&mut Range, Option<f64>)> {
+        if game == Game::Poe2 {
+            let range = match id {
+                "item.armour" => self.equipment().ar.get_or_insert_default(),
+                "item.evasion_rating" => self.equipment().ev.get_or_insert_default(),
+                "item.energy_shield" => self.equipment().es.get_or_insert_default(),
+                "item.block" => self.equipment().block.get_or_insert_default(),
+                "item.total_dps" => self.equipment().dps.get_or_insert_default(),
+                "item.physical_dps" => self.equipment().pdps.get_or_insert_default(),
+                "item.elemental_dps" => self.equipment().edps.get_or_insert_default(),
+                "item.crit" => self.equipment().crit.get_or_insert_default(),
+                "item.aps" => self.equipment().aps.get_or_insert_default(),
+                "item.map_item_rarity" => self.map().map_iir.get_or_insert_default(),
+                "item.map_pack_size" => self.map().map_packsize.get_or_insert_default(),
+                _ => return None,
+            };
+            return Some((range, None));
+        }
         let range = match id {
             "item.base_percentile" => self.armour().base_defence_percentile.get_or_insert_default(),
             "item.memory_strands" => self.misc().memory_level.get_or_insert_default(),
@@ -497,6 +563,7 @@ fn exactly_one(id: &str, disabled: bool) -> StatQuery {
 
 /// The item-level filters (flags, ranges, map and socket options) of the query.
 fn apply_item_filters(
+    game: Game,
     q_filters: &mut QueryFilters,
     filters: &ItemFilters,
     active: &crate::price_check::filters::Search,
@@ -510,7 +577,7 @@ fn apply_item_filters(
     if let Some(category) = &active.category {
         let id = category
             .known()
-            .and_then(category_to_trade_id)
+            .and_then(|c| category_to_trade_id_for(game, c))
             .ok_or_else(|| anyhow!("Invalid category: {category:?}"))?;
         q_filters.types().category = Some(Opt::new(id));
     }
@@ -523,6 +590,51 @@ fn apply_item_filters(
     if filters.fractured.as_ref().is_some_and(|f| !f.value) {
         q_filters.misc().fractured_item = Some(Opt::flag(false));
     }
+    if filters.mirrored.as_ref().is_some_and(|f| f.disabled) {
+        q_filters.misc().mirrored = Some(Opt::flag(false));
+    }
+    if let Some(f) = filters.gem_level.as_ref().filter(|f| !f.disabled) {
+        q_filters.misc().gem_level = Some(Range::new(Some(f.value as f64), None));
+    }
+    if let Some(f) = filters.quality.as_ref().filter(|f| !f.disabled) {
+        let range = Range::new(Some(f.value as f64), f.max.map(|m| m as f64));
+        if game == Game::Poe2 {
+            q_filters.types().quality = Some(range);
+        } else {
+            q_filters.misc().quality = Some(range);
+        }
+    }
+    if let Some(f) = filters.item_level.as_ref().filter(|f| !f.disabled) {
+        let range = Range::new(Some(f.value as f64), f.max.filter(|m| *m != 0).map(|m| m as f64));
+        if game == Game::Poe2 {
+            q_filters.types().ilvl = Some(range);
+        } else {
+            q_filters.misc().ilvl = Some(range);
+        }
+    }
+    if game == Game::Poe1 {
+        apply_poe1_item_filters(q_filters, filters);
+    } else {
+        apply_poe2_item_filters(q_filters, filters);
+    }
+    if let Some(f) = filters.map_tier.as_ref().filter(|f| !f.disabled) {
+        q_filters.map().map_tier = Some(Range::new(Some(f.value as f64), Some(f.value as f64)));
+    }
+    if filters.unidentified.as_ref().is_some_and(|f| !f.disabled) {
+        q_filters.misc().identified = Some(Opt::flag(false));
+    }
+    if let Some(f) = filters.area_level.as_ref().filter(|f| !f.disabled) {
+        let range = Range::new(Some(f.value as f64), f.max.filter(|m| *m != 0).map(|m| m as f64));
+        if game == Game::Poe2 {
+            q_filters.misc().area_level = Some(range);
+        } else {
+            q_filters.map().area_level = Some(range);
+        }
+    }
+    Ok(())
+}
+
+fn apply_poe1_item_filters(q_filters: &mut QueryFilters, filters: &ItemFilters) {
     if filters.imbued_gem.as_ref().is_some_and(|f| f.disabled) {
         q_filters.misc().gem_imbued = Some(Opt::flag(false));
     }
@@ -535,22 +647,6 @@ fn apply_item_filters(
     if filters.vestigial.as_ref().is_some_and(|f| !f.value) {
         q_filters.misc().vestigial = Some(Opt::flag(false));
     }
-    if filters.mirrored.as_ref().is_some_and(|f| f.disabled) {
-        q_filters.misc().mirrored = Some(Opt::flag(false));
-    }
-
-    if let Some(f) = filters.gem_level.as_ref().filter(|f| !f.disabled) {
-        q_filters.misc().gem_level = Some(Range::new(Some(f.value as f64), None));
-    }
-    if let Some(f) = filters.quality.as_ref().filter(|f| !f.disabled) {
-        q_filters.misc().quality = Some(Range::new(Some(f.value as f64), f.max.map(|m| m as f64)));
-    }
-    if let Some(f) = filters.item_level.as_ref().filter(|f| !f.disabled) {
-        q_filters.misc().ilvl = Some(Range::new(
-            Some(f.value as f64),
-            f.max.filter(|m| *m != 0).map(|m| m as f64),
-        ));
-    }
     if let Some(f) = filters.stack_size.as_ref().filter(|f| !f.disabled) {
         q_filters.misc().stack_size = Some(Range::new(Some(f.value as f64), None));
     }
@@ -562,10 +658,6 @@ fn apply_item_filters(
             w: Some(Num(f.value as f64)),
         });
     }
-    if let Some(f) = filters.map_tier.as_ref().filter(|f| !f.disabled) {
-        q_filters.map().map_tier = Some(Range::new(Some(f.value as f64), Some(f.value as f64)));
-    }
-
     if let Some(b) = &filters.map_blighted {
         match b.value.as_str() {
             Some("Blighted") => q_filters.map().map_blighted = Some(Opt::flag(true)),
@@ -580,19 +672,24 @@ fn apply_item_filters(
     if let Some(r) = &filters.map_completion_reward {
         q_filters.map().map_completion_reward = Some(Opt::new(r.name_trade.as_str()));
     }
-    if filters.unidentified.as_ref().is_some_and(|f| !f.disabled) {
-        q_filters.misc().identified = Some(Opt::flag(false));
-    }
-    if let Some(f) = filters.area_level.as_ref().filter(|f| !f.disabled) {
-        q_filters.map().area_level = Some(Range::new(
-            Some(f.value as f64),
-            f.max.filter(|m| *m != 0).map(|m| m as f64),
-        ));
-    }
     if let Some(f) = filters.sentinel_charge.as_ref().filter(|f| !f.disabled) {
         q_filters.sentinel().sentinel_durability = Some(Range::new(Some(f.value as f64), None));
     }
-    Ok(())
+}
+
+fn apply_poe2_item_filters(q_filters: &mut QueryFilters, filters: &ItemFilters) {
+    if let Some(f) = filters.rune_sockets.as_ref().filter(|f| !f.disabled) {
+        q_filters.equipment().rune_sockets = Some(Range::new(Some(f.value as f64), None));
+    }
+    if let Some(f) = filters.gem_sockets.as_ref().filter(|f| !f.disabled) {
+        q_filters.misc().gem_sockets = Some(Range::new(Some(f.value as f64), None));
+    }
+    if filters.sanctified.as_ref().is_some_and(|f| !f.disabled) {
+        q_filters.misc().sanctified = Some(Opt::flag(true));
+    }
+    if let Some(f) = filters.unidentified_tier.as_ref().filter(|f| !f.disabled) {
+        q_filters.misc().unidentified_tier = Some(Range::new(Some(f.value as f64), None));
+    }
 }
 
 /// Property filters (`item.*` ids) and the empty-modifier count groups.
@@ -649,7 +746,7 @@ fn apply_property_stats(
 
         if first == "item.heist_target_priceless" {
             q_filters.heist().heist_objective_value = Some(Opt::new("priceless"));
-        } else if let Some((range, default_min)) = q_filters.internal_range(first) {
+        } else if let Some((range, default_min)) = q_filters.internal_range(data.game, first) {
             let roll = stat
                 .roll
                 .as_ref()
@@ -738,7 +835,7 @@ pub fn create_trade_request(data: &GameData, filters: &ItemFilters, stats: &[Sta
         .or(active.base_type.as_deref())
         .map(|base| name_to_query(base, disc));
 
-    apply_item_filters(&mut q_filters, filters, active)?;
+    apply_item_filters(data.game, &mut q_filters, filters, active)?;
 
     apply_property_stats(data, &mut q_filters, stats, &mut extra_groups)?;
 

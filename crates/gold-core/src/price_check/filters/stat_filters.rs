@@ -45,6 +45,9 @@ fn exact_modifier_types(item: &ParsedItem, cat: Option<ItemCategory>) -> Vec<Mod
         ModifierType::Enchant,
         ModifierType::Necropolis,
         ModifierType::Imbued,
+        ModifierType::Desecrated,
+        ModifierType::Skill,
+        ModifierType::Sanctum,
     ];
 
     if item.influences.is_empty() && !item.mod_marks.is_fractured && !matches!(cat, Some(Tincture | Idol | Chart)) {

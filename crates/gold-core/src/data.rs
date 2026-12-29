@@ -21,12 +21,19 @@ pub struct StatMatcher {
     pub extra: Map<String, Value>,
 }
 
+fn deser_null_default<'de, D: serde::Deserializer<'de>, T: Default + Deserialize<'de>>(
+    d: D,
+) -> std::result::Result<T, D::Error> {
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct StatTrade {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inverted: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub option: Option<bool>,
+    #[serde(default, deserialize_with = "deser_null_default")]
     pub ids: BTreeMap<String, Vec<String>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -48,19 +55,32 @@ pub struct StatMercenary {
     pub extra: Map<String, Value>,
 }
 
+fn deser_dp<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<bool>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Dp {
+        Bool(bool),
+        Int(i64),
+    }
+    Ok(Option::<Dp>::deserialize(d)?.map(|v| match v {
+        Dp::Bool(b) => b,
+        Dp::Int(n) => n != 0,
+    }))
+}
+
 /// `better`: -1 = negative roll is better, 1 = positive roll is better, 0 = not comparable.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Stat {
     #[serde(rename = "ref")]
     pub ref_: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "deser_dp", skip_serializing_if = "Option::is_none")]
     pub dp: Option<bool>,
     pub matchers: Vec<StatMatcher>,
     pub better: i32,
     #[serde(default, rename = "modFamily", skip_serializing_if = "Option::is_none")]
     pub mod_family: Option<Vec<String>>,
     #[serde(default, rename = "fromAreaMods", skip_serializing_if = "Option::is_none")]
-    pub from_area_mods: Option<String>,
+    pub from_area_mods: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anointments: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -75,10 +95,25 @@ pub struct Stat {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "strat", rename_all = "kebab-case")]
 pub enum StatGroupResolver {
-    Select { test: Vec<Option<String>> },
+    Select {
+        test: Vec<Option<String>>,
+    },
+    Filter {
+        test: Vec<Option<String>>,
+    },
+    OnlyType {
+        test: Vec<Option<BTreeMap<String, String>>>,
+    },
+    WithRef {
+        test: Vec<Option<String>>,
+    },
     TrivialMerge,
-    PercentMerge { kind: Vec<String> },
-    FlagMerge { kind: Vec<String> },
+    PercentMerge {
+        kind: Vec<String>,
+    },
+    FlagMerge {
+        kind: Vec<String>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -171,8 +206,9 @@ pub struct ArmourInfo {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct BaseType {
+    #[serde(default)]
     pub name: String,
-    #[serde(rename = "refName")]
+    #[serde(default, rename = "refName")]
     pub ref_name: String,
     pub namespace: String,
     pub icon: String,
@@ -229,7 +265,7 @@ impl ItemDb {
         let mut seen = HashSet::new();
         let (mut by_name, mut by_ref) = (Index::new(), Index::new());
         for (n, item) in items.iter().enumerate() {
-            if seen.insert((item.namespace.as_str(), item.ref_name.as_str())) {
+            if !item.ref_name.is_empty() && seen.insert((item.namespace.as_str(), item.ref_name.as_str())) {
                 insert_first(&mut by_name, format!("{}::{}", item.namespace, item.name), n);
                 insert_first(&mut by_ref, format!("{}::{}", item.namespace, item.ref_name), n);
             }
@@ -278,7 +314,11 @@ impl ItemDb {
         let mut seen = HashSet::new();
         self.items
             .iter()
-            .filter(|i| i.namespace == "UNIQUE" && i.unique.as_ref().is_some_and(|u| u.base == base_ref))
+            .filter(|i| {
+                !i.ref_name.is_empty()
+                    && i.namespace == "UNIQUE"
+                    && i.unique.as_ref().is_some_and(|u| u.base == base_ref)
+            })
             .filter(|i| seen.insert(i.ref_name.as_str()))
             .collect()
     }
@@ -414,26 +454,33 @@ impl StatDb {
 }
 
 pub struct GameData {
+    pub game: crate::Game,
     pub cs: ClientStrings,
     pub items: ItemDb,
     pub stats: StatDb,
 }
 
 impl GameData {
-    /// Loads `<data_dir>/en/{client_strings.json,items.ndjson,stats.ndjson}`.
+    /// Loads `PoE` 1 data from `<data_dir>/en/{client_strings.json,items.ndjson,stats.ndjson}`.
     pub fn load(data_dir: &Path) -> Result<Self> {
-        Self::load_with_extra(data_dir, None)
+        Self::load_for(crate::Game::Poe1, data_dir, None)
     }
 
     /// Like `load`, plus the items in `<extra_dir>/en/items.extra.ndjson` (see
     /// `data_update`) when that file exists. Shipped items come first, so they win on a clash.
     pub fn load_with_extra(data_dir: &Path, extra_dir: Option<&Path>) -> Result<Self> {
-        let dir = data_dir.join("en");
+        Self::load_for(crate::Game::Poe1, data_dir, extra_dir)
+    }
+
+    /// Loads game data for `game` from `<data_dir>/<subdir>` and optional `<extra_dir>/<subdir>`.
+    pub fn load_for(game: crate::Game, data_dir: &Path, extra_dir: Option<&Path>) -> Result<Self> {
+        let subdir = game.data_subdir();
+        let dir = data_dir.join(subdir);
         let read = |name: &str| {
             std::fs::read_to_string(dir.join(name)).with_context(|| format!("reading {}/{name}", dir.display()))
         };
         let mut items = read("items.ndjson")?;
-        if let Some(extra) = extra_dir.map(|d| d.join("en").join(EXTRA_ITEMS)) {
+        if let Some(extra) = extra_dir.map(|d| d.join(subdir).join(EXTRA_ITEMS)) {
             if let Ok(text) = std::fs::read_to_string(&extra) {
                 if !items.ends_with('\n') {
                     items.push('\n');
@@ -442,9 +489,10 @@ impl GameData {
             }
         }
         let stats_extra = extra_dir
-            .and_then(|d| std::fs::read_to_string(d.join("en").join(EXTRA_STATS)).ok())
+            .and_then(|d| std::fs::read_to_string(d.join(subdir).join(EXTRA_STATS)).ok())
             .unwrap_or_default();
         Ok(Self {
+            game,
             cs: ClientStrings::parse(&read("client_strings.json")?)?,
             items: ItemDb::parse(&items)?,
             stats: StatDb::parse_with_extra(&read("stats.ndjson")?, &stats_extra)?,
@@ -512,5 +560,16 @@ mod tests {
             .unwrap();
         assert_eq!(stat.ref_, "# Added Passive Skills are Jewel Sockets");
         assert_eq!(matcher.string, "# Added Passive Skills are Jewel Sockets");
+    }
+
+    #[test]
+    fn poe2_data_loads_and_looks_up() {
+        let data = GameData::load_for(crate::Game::Poe2, &data_dir(), None).unwrap();
+        assert_eq!(data.game, crate::Game::Poe2);
+        assert!(data.items.len() > 1000 && data.stats.len() > 1000);
+        let exalted = data.items.by_translated("ITEM", "Exalted Orb").unwrap();
+        assert_eq!(exalted[0].ref_name, "Exalted Orb");
+        assert_eq!(data.cs.WAYSTONE_TIER, "Waystone Tier: ");
+        assert!(data.cs.UNIDENTIFIED_RE.is_some());
     }
 }

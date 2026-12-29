@@ -9,6 +9,9 @@ use serde::Serialize;
 pub const SCOURGE_LINE: &str = " (scourge)";
 pub const ENCHANT_LINE: &str = " (enchant)";
 pub const IMPLICIT_LINE: &str = " (implicit)";
+pub const RUNE_LINE: &str = " (rune)";
+pub const DESECRATED_LINE: &str = " (desecrated)";
+pub const FRACTURED_LINE: &str = " (fractured)";
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ParsedModifier {
@@ -110,9 +113,13 @@ pub fn parse_mod_info_line(cs: &ClientStrings, line: &str) -> Result<ModifierInf
             .any(|s| s.as_str() == kind)
         {
             info.type_ = ModifierType::Implicit;
-        } else if kind == cs.FRACTURED_PREFIX || kind == cs.FRACTURED_SUFFIX {
+        } else if kind == cs.ENCHANT_MODIFIER || kind == cs.CORRUPTED_MODIFIER {
+            info.type_ = ModifierType::Enchant;
+        } else if kind == cs.DESECRATED_MODIFIER {
+            info.type_ = ModifierType::Desecrated;
+        } else if kind == cs.FRACTURED_PREFIX || kind == cs.FRACTURED_SUFFIX || kind == cs.FRACTURED_MODIFIER {
             info.type_ = ModifierType::Fractured;
-        } else if kind == cs.CRAFTED_PREFIX || kind == cs.CRAFTED_SUFFIX {
+        } else if kind == cs.CRAFTED_PREFIX || kind == cs.CRAFTED_SUFFIX || kind == cs.CRAFTED_MODIFIER {
             info.type_ = ModifierType::Crafted;
         }
 
@@ -208,6 +215,12 @@ pub fn parse_mod_type(lines: &[&str]) -> Result<(ModifierType, Vec<String>)> {
         Ok((ModifierType::Scourge, strip(SCOURGE_LINE)))
     } else if ends(ENCHANT_LINE) {
         Ok((ModifierType::Enchant, strip(ENCHANT_LINE)))
+    } else if ends(RUNE_LINE) {
+        Ok((ModifierType::Rune, strip(RUNE_LINE)))
+    } else if ends(DESECRATED_LINE) {
+        Ok((ModifierType::Desecrated, strip(DESECRATED_LINE)))
+    } else if ends(FRACTURED_LINE) {
+        Ok((ModifierType::Fractured, strip(FRACTURED_LINE)))
     } else if ends(IMPLICIT_LINE) {
         Ok((ModifierType::Implicit, strip(IMPLICIT_LINE)))
     } else {
@@ -215,6 +228,32 @@ pub fn parse_mod_type(lines: &[&str]) -> Result<(ModifierType, Vec<String>)> {
             "Expected to be used only on lines that have modifier type",
         ))
     }
+}
+
+/// Strips `PoE` 2's inline modifier tag suffix (` (desecrated)`, ` (fractured)`, ` (rune)`,
+/// ` (enchant)`, ` (implicit)`) from a modifier's stat lines if present, returning the
+/// tag's `ModifierType` when one was found.
+#[must_use]
+pub fn strip_mod_line_tags(lines: &[String]) -> (Option<ModifierType>, Vec<String>) {
+    let tags = [
+        (DESECRATED_LINE, ModifierType::Desecrated),
+        (FRACTURED_LINE, ModifierType::Fractured),
+        (RUNE_LINE, ModifierType::Rune),
+        (ENCHANT_LINE, ModifierType::Enchant),
+        (IMPLICIT_LINE, ModifierType::Implicit),
+    ];
+    for (suffix, ty) in tags {
+        if lines.iter().any(|l| l.ends_with(suffix)) {
+            return (
+                Some(ty),
+                lines
+                    .iter()
+                    .map(|l| l.strip_suffix(suffix).unwrap_or(l).to_string())
+                    .collect(),
+            );
+        }
+    }
+    (None, lines.to_vec())
 }
 
 /// Stat values are stored as hundredths, so rolls with decimals are scaled by 2 decimal places.

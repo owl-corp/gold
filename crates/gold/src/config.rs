@@ -4,6 +4,19 @@ use std::path::PathBuf;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
+pub struct Poe2Config {
+    /// `PoE` 2 trade league. Default: the current challenge league.
+    pub league: Option<String>,
+    /// Directory holding `poe2/en/{items,stats}.ndjson` and `client_strings.json`.
+    pub data_dir: Option<PathBuf>,
+    /// Price `PoE` 2 listings in this currency (e.g. "exalted" or "divine"); default: any.
+    pub default_currency: Option<String>,
+    /// Base currency for `PoE` 2 poe.ninja prices: "exalted" (default) or "chaos".
+    pub core_currency: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 pub struct Config {
     /// How GGG can reach you if the client misbehaves; goes into the User-Agent.
     pub contact: Option<String>,
@@ -21,6 +34,8 @@ pub struct Config {
     pub activate_stock_filter: bool,
     /// Your account name; your own listings are marked in the results.
     pub account_name: Option<String>,
+    /// Optional Path of Exile 2 overrides.
+    pub poe2: Poe2Config,
 }
 
 /// `$<var>`, else `$HOME/<home_rel>` (an XDG base directory).
@@ -86,6 +101,15 @@ impl Config {
             }
         }
         PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets"))
+    }
+
+    pub fn data_dir_for(&self, game: gold_core::Game) -> PathBuf {
+        if game == gold_core::Game::Poe2 {
+            if let Some(d) = &self.poe2.data_dir {
+                return d.clone();
+            }
+        }
+        self.data_dir()
     }
 }
 

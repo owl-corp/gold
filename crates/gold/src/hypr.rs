@@ -1,13 +1,37 @@
 //! All compositor-specific syntax lives in this file.
 use anyhow::{bail, Context, Result};
+use gold_core::Game;
 use serde::Deserialize;
 use std::path::PathBuf;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
-pub const POE_CLASS: &str = "steam_app_238960";
-/// Window selector (a regex) matching only the game.
-const GAME_WINDOW: &str = "class:^(steam_app_238960)$";
+pub const POE1_CLASS: &str = "steam_app_238960";
+pub const POE2_CLASS: &str = "steam_app_2694490";
+
+const fn game_class(game: Game) -> &'static str {
+    match game {
+        Game::Poe1 => POE1_CLASS,
+        Game::Poe2 => POE2_CLASS,
+    }
+}
+
+/// Window selector (a regex) matching only the given game.
+const fn game_window(game: Game) -> &'static str {
+    match game {
+        Game::Poe1 => "class:^(steam_app_238960)$",
+        Game::Poe2 => "class:^(steam_app_2694490)$",
+    }
+}
+
+#[must_use]
+pub fn game_for_class(class: &str) -> Option<Game> {
+    match class {
+        POE1_CLASS => Some(Game::Poe1),
+        POE2_CLASS => Some(Game::Poe2),
+        _ => None,
+    }
+}
 
 fn sock(name: &str) -> Result<PathBuf> {
     let rt = crate::config::xdg_runtime_dir()?;
@@ -99,31 +123,32 @@ async fn dispatch(lua: &str) -> Result<()> {
     Ok(())
 }
 
-async fn send_key_state(state: &str, key: &str) -> Result<()> {
+async fn send_key_state(game: Game, state: &str, key: &str) -> Result<()> {
+    let window = game_window(game);
     dispatch(&format!(
-        r#"hl.dsp.send_key_state({{ mods = "", state = "{state}", key = "{key}", window = "{GAME_WINDOW}" }})"#
+        r#"hl.dsp.send_key_state({{ mods = "", state = "{state}", key = "{key}", window = "{window}" }})"#
     ))
     .await
 }
 
 /// Press and release a key in the game.
-pub async fn tap(key: &str) -> Result<()> {
-    send_key_state("down", key).await?;
-    send_key_state("up", key).await
+pub async fn tap(game: Game, key: &str) -> Result<()> {
+    send_key_state(game, "down", key).await?;
+    send_key_state(game, "up", key).await
 }
 
 /// Press `modifier` + `key` in the game even when it is not focused.
 /// Hyprland's `send_shortcut` drops the modifier for this `XWayland` window (only
 /// the bare key arrives), so the modifier is pressed as a key of its own.
-pub async fn send_combo(modifier: &str, key: &str) -> Result<()> {
-    send_key_state("down", modifier).await?;
+pub async fn send_combo(game: Game, modifier: &str, key: &str) -> Result<()> {
+    send_key_state(game, "down", modifier).await?;
     let tapped = async {
-        send_key_state("down", key).await?;
-        send_key_state("up", key).await
+        send_key_state(game, "down", key).await?;
+        send_key_state(game, "up", key).await
     }
     .await;
     // Always release the modifier, or the game would see it held down.
-    let released = send_key_state("up", modifier).await;
+    let released = send_key_state(game, "up", modifier).await;
     tapped.and(released)
 }
 
@@ -138,17 +163,23 @@ pub async fn active_class() -> Result<String> {
     Ok(serde_json::from_str::<W>(&out).map(|w| w.class).unwrap_or_default())
 }
 
+/// Which Path of Exile window is currently focused, if any.
+pub async fn active_game() -> Result<Option<Game>> {
+    Ok(game_for_class(&active_class().await?))
+}
+
 /// Give keyboard focus back to the game, only if it lost it.
 /// A focus dispatch warps the cursor to the window centre, so skip it when
 /// Hyprland already returned focus to `PoE` on its own.
-pub async fn focus_game() -> Result<()> {
+pub async fn focus_game(game: Game) -> Result<()> {
     // Right after the overlay closes Hyprland may not have handed focus back yet;
     // checking too early would refocus (and warp the cursor) for nothing.
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    if active_class().await? == POE_CLASS {
+    if active_class().await? == game_class(game) {
         return Ok(());
     }
-    dispatch(&format!(r#"hl.dsp.focus({{ window = "{GAME_WINDOW}" }})"#)).await
+    let window = game_window(game);
+    dispatch(&format!(r#"hl.dsp.focus({{ window = "{window}" }})"#)).await
 }
 
 #[cfg(test)]
@@ -191,5 +222,12 @@ mod tests {
         );
         // outside everything: the focused monitor
         assert_eq!(locate(&ms(), &Cursor { x: 9000, y: 9000 }).unwrap().0, "A");
+    }
+
+    #[test]
+    fn maps_steam_window_classes_to_games() {
+        assert_eq!(game_for_class("steam_app_238960"), Some(Game::Poe1));
+        assert_eq!(game_for_class("steam_app_2694490"), Some(Game::Poe2));
+        assert_eq!(game_for_class("firefox"), None);
     }
 }

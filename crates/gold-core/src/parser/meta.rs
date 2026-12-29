@@ -19,6 +19,21 @@ macro_rules! item_categories {
             pub fn from_name(name: &str) -> Option<Self> {
                 match name {
                     $($name => Some(ItemCategory::$variant),)*
+                    // PoE 2 items.ndjson category names
+                    "One Hand Axe" => Some(Self::OneHandedAxe),
+                    "Two Hand Axe" => Some(Self::TwoHandedAxe),
+                    "One Hand Mace" => Some(Self::OneHandedMace),
+                    "Two Hand Mace" => Some(Self::TwoHandedMace),
+                    "One Hand Sword" => Some(Self::OneHandedSword),
+                    "Two Hand Sword" => Some(Self::TwoHandedSword),
+                    "Active Skill Gem" => Some(Self::SkillGem),
+                    "Support Skill Gem" => Some(Self::SupportGem),
+                    "MetaSkillGem" => Some(Self::MetaGem),
+                    "UncutSkillGem" => Some(Self::UncutGem),
+                    "TowerAugment" => Some(Self::Tablet),
+                    "BrequelFruit" => Some(Self::Wombgift),
+                    "TrapTool" => Some(Self::Trap),
+                    "ExpeditionLogbook" => Some(Self::ExpeditionLogbook),
                     _ => None,
                 }
             }
@@ -81,6 +96,27 @@ item_categories! {
     Chart => "Chart",
     MercenaryWarrant => "Mercenary Warrant",
     Viscera => "Viscera",
+    // PoE 2
+    Crossbow => "Crossbow",
+    Spear => "Spear",
+    Flail => "Flail",
+    Talisman => "Talisman",
+    Trap => "Trap",
+    Focus => "Focus",
+    Buckler => "Buckler",
+    Targe => "Targe",
+    CrestShield => "CrestShield",
+    Waystone => "Waystone",
+    Tablet => "Tablet",
+    Relic => "Relic",
+    MapFragment => "MapFragment",
+    SkillGem => "Skill Gem",
+    SupportGem => "Support Gem",
+    MetaGem => "Meta Gem",
+    UncutGem => "Uncut Gem",
+    Augment => "Augment",
+    Wombgift => "Wombgift",
+    AssassinCoin => "AssassinCoin",
 }
 
 /// A category as the data files and the parser use it.
@@ -145,8 +181,9 @@ pub fn known(category: &Option<Category>) -> Option<ItemCategory> {
 }
 
 use ItemCategory::{
-    Amulet, Belt, BodyArmour, Boots, Bow, Claw, Dagger, FishingRod, Gloves, HeistBrooch, HeistCloak, HeistGear,
-    HeistTool, Helmet, OneHandedAxe, OneHandedMace, OneHandedSword, Ring, RuneDagger, Sceptre, Shield, Staff,
+    Amulet, Belt, BodyArmour, Boots, Bow, Buckler, Claw, CrestShield, Crossbow, Dagger, FishingRod, Flail, Focus, Gem,
+    Gloves, HeistBrooch, HeistCloak, HeistGear, HeistTool, Helmet, MetaGem, OneHandedAxe, OneHandedMace,
+    OneHandedSword, Ring, RuneDagger, Sceptre, Shield, SkillGem, Spear, Staff, SupportGem, Talisman, Targe, Trap,
     TwoHandedAxe, TwoHandedMace, TwoHandedSword, Wand, Warstaff,
 };
 
@@ -156,6 +193,7 @@ pub const fn is_weapon(c: ItemCategory) -> bool {
         c,
         FishingRod
             | Bow
+            | Crossbow
             | Wand
             | OneHandedAxe
             | OneHandedMace
@@ -164,17 +202,29 @@ pub const fn is_weapon(c: ItemCategory) -> bool {
             | Dagger
             | RuneDagger
             | Sceptre
+            | Spear
+            | Flail
             | TwoHandedAxe
             | TwoHandedMace
             | TwoHandedSword
             | Staff
             | Warstaff
+            | Talisman
+            | Trap
     )
 }
 
 #[must_use]
 pub const fn is_armour(c: ItemCategory) -> bool {
-    matches!(c, BodyArmour | Boots | Gloves | Helmet | Shield)
+    matches!(
+        c,
+        BodyArmour | Boots | Gloves | Helmet | Shield | Focus | Buckler | Targe | CrestShield
+    )
+}
+
+#[must_use]
+pub const fn is_gem(c: ItemCategory) -> bool {
+    matches!(c, Gem | SkillGem | SupportGem | MetaGem)
 }
 
 #[must_use]

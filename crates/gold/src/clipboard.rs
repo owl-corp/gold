@@ -111,7 +111,7 @@ async fn clear() -> Result<()> {
 }
 
 /// Copy the item under the cursor in the game and return its text.
-pub async fn copy_item() -> Result<String> {
+pub async fn copy_item(game: gold_core::Game) -> Result<String> {
     let _guard = BUSY.try_lock().map_err(|_busy| anyhow::Error::new(Busy))?;
 
     // Keep what the user had on the clipboard, unless it is an old item.
@@ -122,7 +122,7 @@ pub async fn copy_item() -> Result<String> {
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     write(&format!("__GOLD_FORCE_EMPTY_{stamp}")).await?;
 
-    let sent = hypr::send_combo("Control_L", "c").await;
+    let sent = hypr::send_combo(game, "Control_L", "c").await;
 
     let mut found = None;
     if sent.is_ok() {

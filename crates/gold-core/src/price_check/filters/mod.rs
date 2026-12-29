@@ -170,6 +170,15 @@ pub struct ItemFilters {
     pub area_level: Option<FilterNumeric>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sentinel_charge: Option<FilterNumeric>,
+    // PoE 2
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rune_sockets: Option<FilterNumeric>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gem_sockets: Option<FilterNumeric>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sanctified: Option<DisabledOnly>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unidentified_tier: Option<FilterNumeric>,
     pub trade: TradeFilters,
 }
 

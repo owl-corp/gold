@@ -9,13 +9,20 @@ use gold_core::price_check::trade::request::create_trade_request;
 
 const SHOW_ROWS: usize = 10;
 
-pub async fn run(app: &App, _item: &ParsedItem, preset: &FilterPreset) -> Result<Vec<Outcome>> {
+pub async fn run(app: &App, game: gold_core::Game, _item: &ParsedItem, preset: &FilterPreset) -> Result<Vec<Outcome>> {
     let filters = &preset.filters;
     let league = &filters.trade.league;
+    let state = app.game(game)?;
 
-    let request = create_trade_request(&app.data, filters, &preset.stats)?;
-    let found = app.trade.search(&request, league).await?;
-    let rows = fetch_rows(app, &found.id, found.result.get(..SHOW_ROWS).unwrap_or(&found.result)).await?;
+    let request = create_trade_request(&state.data, filters, &preset.stats)?;
+    let found = state.trade.search(&request, league).await?;
+    let rows = fetch_rows(
+        app,
+        game,
+        &found.id,
+        found.result.get(..SHOW_ROWS).unwrap_or(&found.result),
+    )
+    .await?;
     let pending = found.result.get(SHOW_ROWS..).unwrap_or_default().to_vec();
 
     Ok(vec![Outcome {
@@ -23,21 +30,17 @@ pub async fn run(app: &App, _item: &ParsedItem, preset: &FilterPreset) -> Result
         pending,
         total: found.total,
         rows,
-        url: format!(
-            "https://www.pathofexile.com/trade/search/{}/{}",
-            url_part(league),
-            found.id
-        ),
+        url: format!("{}/{}/{}", game.trade_url_prefix(), url_part(league), found.id),
         heading: None,
     }])
 }
 
 /// Fetches the listings for these result ids (at most 10 per request).
-pub async fn fetch_rows(app: &App, query_id: &str, ids: &[String]) -> Result<Vec<Row>> {
+pub async fn fetch_rows(app: &App, game: gold_core::Game, query_id: &str, ids: &[String]) -> Result<Vec<Row>> {
     if ids.is_empty() {
         return Ok(vec![]);
     }
-    let listings = app.trade.fetch(query_id, ids, app.account_name()).await?;
+    let listings = app.game(game)?.trade.fetch(query_id, ids, app.account_name()).await?;
     Ok(listings
         .iter()
         .map(|l| {

@@ -11,7 +11,8 @@ use gold_core::parser::meta::{known, ItemCategory};
 use gold_core::parser::parse_clipboard;
 use gold_core::price_check::filters::presets::{create_presets, FilterPreset, Unsupported};
 use gold_core::price_check::filters::ItemFilters;
-use gold_core::price_check::trade::category_to_trade_id;
+use gold_core::price_check::trade::category_to_trade_id_for;
+use gold_core::Game;
 use std::sync::Arc;
 
 /// Runs `f` on the current session if it is still the one for `epoch`.
@@ -39,27 +40,39 @@ fn show_standalone(app: &App, ui: &Ui, epoch: u64, view: &View) {
 }
 
 /// Hides the overlay and invalidates everything still in flight for it.
-/// Returns whether there was an overlay to close.
-pub fn close(app: &App, ui: &Ui) -> bool {
+/// Returns the game whose overlay was closed, if any.
+#[expect(
+    clippy::significant_drop_tightening,
+    reason = "epoch and ui.hide must happen under session lock"
+)]
+pub fn close(app: &App, ui: &Ui) -> Option<Game> {
     let guard = app.session.lock();
+    let game = guard.as_ref().map(|s| s.game);
     app.next_epoch();
     ui.hide();
-    guard.is_some()
+    game
 }
 
 /// The overlay closed itself (Esc): invalidate everything still in flight for it.
-pub fn closed_by_overlay(app: &App) {
-    let _guard = app.session.lock();
+#[expect(clippy::significant_drop_tightening, reason = "epoch must bump under session lock")]
+pub fn closed_by_overlay(app: &App) -> Option<Game> {
+    let guard = app.session.lock();
+    let game = guard.as_ref().map(|s| s.game);
     app.next_epoch();
+    game
 }
 
 /// The filter presets for an item, the active one, and why there are none.
-async fn build_presets(app: &App, item: &ParsedItem) -> (Vec<FilterPreset>, usize, Option<String>) {
-    let (presets, active, note) = match app.league().await {
+async fn build_presets(app: &App, game: Game, item: &ParsedItem) -> (Vec<FilterPreset>, usize, Option<String>) {
+    let state = match app.game(game) {
+        Ok(s) => s,
+        Err(e) => return (vec![], 0, Some(format!("{e:#}"))),
+    };
+    let (presets, active, note) = match app.league(game).await {
         Err(e) => (vec![], 0, Some(format!("No league: {e:#}"))),
         Ok(league) => {
-            let opts = app.preset_options(league);
-            match create_presets(&app.data, item, &opts) {
+            let opts = app.preset_options(game, league);
+            match create_presets(&state.data, item, &opts) {
                 Ok(p) => {
                     let active = p.presets.iter().position(|x| x.id == p.active).unwrap_or(0);
                     (p.presets, active, None)
@@ -86,20 +99,21 @@ fn with_unique(item: &ParsedItem, unique: &BaseType) -> ParsedItem {
 
 /// The user named the unique an unidentified item is: search for that one.
 fn pick(app: &Arc<App>, ui: &Ui, epoch: u64, index: usize) {
-    let item = {
+    let (game, item) = {
         let guard = app.session.lock();
         let Some(s) = guard.as_ref().filter(|s| s.epoch == epoch) else {
             return;
         };
         let Some(chosen) = s.candidates.get(index) else { return };
+        let game = s.game;
         let item = with_unique(&s.item, chosen);
         drop(guard);
-        item
+        (game, item)
     };
     let (app, ui) = (app.clone(), ui.clone());
     tokio::spawn(async move {
-        let (presets, active, note) = build_presets(&app, &item).await;
-        let auto = presets.get(active).is_some_and(|p| search_on_open(&item, p));
+        let (presets, active, note) = build_presets(&app, game, &item).await;
+        let auto = presets.get(active).is_some_and(|p| search_on_open(game, &item, p));
         let applied = update(&app, epoch, |s| {
             // a second click while the presets were being built wins only once
             if s.candidates.is_empty() {
@@ -127,12 +141,13 @@ pub async fn price_check(app: &Arc<App>, ui: &Ui) -> Result<()> {
     if ui.clients() == 0 {
         bail!("no overlay connected (is the Quickshell overlay running?)");
     }
-    if hypr::active_class().await? != hypr::POE_CLASS {
+    let Some(game) = hypr::active_game().await? else {
         bail!("Path of Exile is not the focused window");
-    }
+    };
+    let state = app.game(game)?;
     // The epoch moves only once the copy worked: a second press while one runs must not
     // invalidate the overlay already showing.
-    let text = match clipboard::copy_item().await {
+    let text = match clipboard::copy_item(game).await {
         Ok(text) => text,
         Err(e) if e.is::<clipboard::Busy>() => return Err(e),
         Err(e) => {
@@ -152,7 +167,7 @@ pub async fn price_check(app: &Arc<App>, ui: &Ui) -> Result<()> {
     let epoch = app.next_epoch();
     let place = placement().await?;
 
-    let item = match parse_clipboard(&app.data, &text) {
+    let item = match parse_clipboard(&state.data, &text) {
         Ok(item) => item,
         Err(e) => {
             let mut lines = vec![e.code().to_string()];
@@ -164,7 +179,8 @@ pub async fn price_check(app: &Arc<App>, ui: &Ui) -> Result<()> {
 
     // An unidentified unique is searched only once the user says which unique it is.
     let candidates: Vec<_> = if item.rarity == Some(ItemRarity::Unique) && item.status.is_unidentified {
-        app.data
+        state
+            .data
             .items
             .uniques_of_base(&item.info.ref_name)
             .into_iter()
@@ -179,11 +195,11 @@ pub async fn price_check(app: &Arc<App>, ui: &Ui) -> Result<()> {
         _ => (item, candidates),
     };
     let (presets, active, note) = if candidates.is_empty() {
-        Box::pin(build_presets(app, &item)).await
+        Box::pin(build_presets(app, game, &item)).await
     } else {
         (vec![], 0, None)
     };
-    let auto = presets.get(active).is_some_and(|p| search_on_open(&item, p));
+    let auto = presets.get(active).is_some_and(|p| search_on_open(game, &item, p));
     {
         let mut guard = app.session.lock();
         if !app.is_current(epoch) {
@@ -192,6 +208,7 @@ pub async fn price_check(app: &Arc<App>, ui: &Ui) -> Result<()> {
         }
         *guard = Some(Session {
             epoch,
+            game,
             item,
             place,
             presets,
@@ -209,7 +226,7 @@ pub async fn price_check(app: &Arc<App>, ui: &Ui) -> Result<()> {
 
     let (a, u) = (app.clone(), ui.clone());
     tokio::spawn(async move {
-        let ninja = a.ninja().await.map_err(|e| format!("{e:#}"));
+        let ninja = a.ninja(game).await.map_err(|e| format!("{e:#}"));
         update(&a, epoch, |s| s.ninja = Some(ninja));
         show(&a, &u, epoch);
     });
@@ -228,14 +245,14 @@ async fn placement() -> Result<Placement> {
 }
 
 /// Whether the search starts by itself when the overlay opens (`smartInitialSearch`).
-fn search_on_open(item: &ParsedItem, preset: &FilterPreset) -> bool {
+fn search_on_open(game: Game, item: &ParsedItem, preset: &FilterPreset) -> bool {
     use ItemCategory::{Charm, HeistBlueprint, HeistContract, Idol, SanctumRelic};
     let cat = known(&item.category);
     item.rarity == Some(ItemRarity::Unique)
         || preset.id == "filters.preset_bulk"
         || item.map.completion_reward.is_some()
         || matches!(cat, Some(HeistContract | HeistBlueprint | SanctumRelic | Charm | Idol))
-        || (cat.and_then(category_to_trade_id).is_none() && item.info.ref_name != "Mercenary Warrant")
+        || (cat.and_then(|c| category_to_trade_id_for(game, c)).is_none() && item.info.ref_name != "Mercenary Warrant")
         || item.status.is_unidentified
         || item.mod_marks.is_veiled
 }
@@ -252,7 +269,7 @@ fn start_search(app: &Arc<App>, ui: &Ui, epoch: u64) {
         }
         s.search = SearchState::Loading;
         s.search_gen += 1;
-        let snapshot = (s.item.clone(), preset, s.search_gen);
+        let snapshot = (s.game, s.item.clone(), preset, s.search_gen);
         drop(guard);
         snapshot
     };
@@ -260,8 +277,8 @@ fn start_search(app: &Arc<App>, ui: &Ui, epoch: u64) {
 
     let (app, ui) = (app.clone(), ui.clone());
     tokio::spawn(async move {
-        let (item, preset, generation) = snapshot;
-        let result = search::run(&app, &item, &preset).await;
+        let (game, item, preset, generation) = snapshot;
+        let result = search::run(&app, game, &item, &preset).await;
         // only the latest search for the current filters may write its result
         update(&app, epoch, |s| {
             if s.search_gen == generation {
@@ -324,7 +341,7 @@ fn more(app: &Arc<App>, ui: &Ui, epoch: u64) {
             return;
         };
         s.fetching_more = true;
-        let snapshot = (id, ids, s.search_gen);
+        let snapshot = (s.game, id, ids, s.search_gen);
         drop(guard);
         snapshot
     };
@@ -332,8 +349,8 @@ fn more(app: &Arc<App>, ui: &Ui, epoch: u64) {
 
     let (app, ui) = (app.clone(), ui.clone());
     tokio::spawn(async move {
-        let (id, ids, generation) = snapshot;
-        let result = search::fetch_rows(&app, &id, &ids).await;
+        let (game, id, ids, generation) = snapshot;
+        let result = search::fetch_rows(&app, game, &id, &ids).await;
         update(&app, epoch, |s| {
             // filters changed or a new search started meanwhile: this result belongs to the old one
             if s.search_gen != generation {
@@ -452,7 +469,7 @@ mod tests {
         };
         let presets = create_presets(&data, &item, &opts).unwrap();
         let active = presets.presets.iter().find(|p| p.id == presets.active).unwrap();
-        search_on_open(&item, active)
+        search_on_open(Game::Poe1, &item, active)
     }
 
     #[test]

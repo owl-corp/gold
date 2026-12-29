@@ -56,6 +56,10 @@ pub struct Sockets {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub linked: Option<i64>,
     pub white: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rune: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gem: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -84,6 +88,8 @@ pub struct ArmourInfo {
     pub ward: Option<i64>,
     #[serde(rename = "armourBLOCK", skip_serializing_if = "Option::is_none")]
     pub block: Option<i64>,
+    #[serde(rename = "spirit", skip_serializing_if = "Option::is_none")]
+    pub spirit: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -96,6 +102,8 @@ pub struct WeaponInfo {
     pub physical: Option<f64>,
     #[serde(rename = "weaponELEMENTAL", skip_serializing_if = "Option::is_none")]
     pub elemental: Option<f64>,
+    #[serde(rename = "weaponRELOAD", skip_serializing_if = "Option::is_none")]
+    pub reload: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -122,6 +130,14 @@ pub struct MapInfo {
     pub more_div_cards: Option<i64>,
     #[serde(rename = "chartSulphur", skip_serializing_if = "Option::is_none")]
     pub chart_sulphur: Option<i64>,
+    #[serde(rename = "mapRevives", skip_serializing_if = "Option::is_none")]
+    pub revives: Option<i64>,
+    #[serde(rename = "mapMagicMonsters", skip_serializing_if = "Option::is_none")]
+    pub magic_monsters: Option<i64>,
+    #[serde(rename = "mapRareMonsters", skip_serializing_if = "Option::is_none")]
+    pub rare_monsters: Option<i64>,
+    #[serde(rename = "mapWaystoneDropChance", skip_serializing_if = "Option::is_none")]
+    pub waystone_drop_chance: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -151,11 +167,16 @@ pub struct GemInfo {
 /// Whether the item is identified, corrupted or locked.
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(clippy::struct_excessive_bools, reason = "independent item status flags")]
 pub struct ItemStatus {
     pub is_unidentified: bool,
     pub is_corrupted: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub is_unmodifiable: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_sanctified: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unidentified_tier: Option<i64>,
 }
 
 /// How the item came to be.

@@ -82,25 +82,43 @@ fn write_lines(dir: &std::path::Path, name: &str, lines: &[String]) -> Result<st
 
 /// `gold data update`: add the items and stats the trade API lists and the shipped data lacks.
 async fn update_data() -> Result<()> {
-    use gold_core::data_update::{extra_items, extra_stats};
     let config = config::Config::load();
     let contact = config.contact.clone().unwrap_or_else(|| "unset".into());
     let client = gold_core::http::client(&contact, None)?;
+    update_game_data(&config, &client, gold_core::Game::Poe1).await?;
+    if config
+        .data_dir_for(gold_core::Game::Poe2)
+        .join(gold_core::Game::Poe2.data_subdir())
+        .is_dir()
+    {
+        update_game_data(&config, &client, gold_core::Game::Poe2).await?;
+    }
+    Ok(())
+}
+
+async fn update_game_data(
+    config: &config::Config,
+    client: &gold_core::http::Client,
+    game: gold_core::Game,
+) -> Result<()> {
+    use gold_core::data_update::{extra_items, extra_stats};
+    let seg = game.trade_api_segment();
+    let subdir = game.data_subdir();
     let fetch = |what: &str| {
         client
-            .get(format!("https://www.pathofexile.com/api/trade/data/{what}"))
+            .get(format!("https://www.pathofexile.com/api/{seg}/data/{what}"))
             .send()
     };
     let items = fetch("items").await?.error_for_status()?.text().await?;
     let statics = fetch("static").await?.error_for_status()?.text().await?;
     let stats = fetch("stats").await?.error_for_status()?.text().await?;
-    let shipped = |name: &str| std::fs::read_to_string(config.data_dir().join("en").join(name));
+    let shipped = |name: &str| std::fs::read_to_string(config.data_dir_for(game).join(subdir).join(name));
     let extra = extra_items(&items, &statics, &shipped("items.ndjson")?)?;
     let extra_stats = extra_stats(&stats, &shipped("stats.ndjson")?)?;
 
     let dir = config::extra_data_dir()
         .ok_or_else(|| anyhow::anyhow!("no HOME or XDG_DATA_HOME"))?
-        .join("en");
+        .join(subdir);
     std::fs::create_dir_all(&dir)?;
     let target = write_lines(&dir, gold_core::data::EXTRA_ITEMS, &extra.lines)?;
     println!(
@@ -144,9 +162,10 @@ async fn daemon() -> Result<()> {
                 Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => break,
             }
-            flow::closed_by_overlay(&closing_app);
-            if let Err(e) = hypr::focus_game().await {
-                eprintln!("focus_game: {e:#}");
+            if let Some(game) = flow::closed_by_overlay(&closing_app) {
+                if let Err(e) = hypr::focus_game(game).await {
+                    eprintln!("focus_game: {e:#}");
+                }
             }
         }
     });
@@ -186,12 +205,12 @@ async fn daemon() -> Result<()> {
 async fn handle(app: &Arc<App>, ui: &ui::Ui, cmd: &str) -> Result<String> {
     match cmd {
         "price-check" => {
-            flow::price_check(app, ui).await?;
+            Box::pin(flow::price_check(app, ui)).await?;
             Ok("ok".into())
         }
         "close" => {
-            if flow::close(app, ui) {
-                hypr::focus_game().await?;
+            if let Some(game) = flow::close(app, ui) {
+                hypr::focus_game(game).await?;
             }
             Ok("ok".into())
         }
@@ -200,12 +219,12 @@ async fn handle(app: &Arc<App>, ui: &ui::Ui, cmd: &str) -> Result<String> {
             let Some(text) = other.strip_prefix("chat ") else {
                 bail!("unknown command: {other}");
             };
-            if hypr::active_class().await? != hypr::POE_CLASS {
+            let Some(game) = hypr::active_game().await? else {
                 bail!("Path of Exile is not the focused window");
-            }
+            };
             let text = text.trim_end();
             let (text, send) = text.strip_suffix(" --send").map_or((text, false), |t| (t, true));
-            chat::type_in_chat(text, send).await?;
+            chat::type_in_chat(game, text, send).await?;
             Ok("ok".into())
         }
     }

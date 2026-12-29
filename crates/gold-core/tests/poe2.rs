@@ -1,0 +1,214 @@
+#![expect(clippy::unwrap_used, clippy::indexing_slicing, reason = "integration tests")]
+
+use gold_core::data::GameData;
+use gold_core::leagues::default_league_for;
+use gold_core::parser::item::ItemRarity;
+use gold_core::parser::meta::{Category, ItemCategory};
+use gold_core::parser::parse_clipboard;
+use gold_core::price_check::details::get_details_id;
+use gold_core::price_check::filters::presets::{create_presets, PresetOptions};
+use gold_core::price_check::ninja::NinjaDb;
+use gold_core::price_check::trade::request::create_trade_request;
+use gold_core::Game;
+use std::path::Path;
+
+fn poe2_data() -> GameData {
+    GameData::load_for(
+        Game::Poe2,
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
+        None,
+    )
+    .unwrap()
+}
+
+fn opts() -> PresetOptions {
+    PresetOptions {
+        league: "Conquerors of Wraeclast".into(),
+        currency: None,
+        collapse_listings: "api",
+        activate_stock_filter: false,
+    }
+}
+
+#[test]
+fn poe2_rare_crossbow_uses_equipment_and_type_filters() {
+    let data = poe2_data();
+    let text = "\
+Item Class: Crossbows
+Rarity: Rare
+Brimstone Bite
+Dyad Crossbow
+--------
+Quality: +20% (augmented)
+Physical Damage: 85-160 (augmented)
+Fire Damage: 20-40 (augmented)
+Critical Hit Chance: 5.00%
+Attacks per Second: 1.60
+Reload Time: 0.85
+--------
+Requirements: Level 65, 80 Str, 80 Dex
+--------
+Sockets: S S
+--------
+Item Level: 82
+--------
+{ Prefix Modifier \"Flaring\" (Tier: 1) }
+Adds 25 to 45 Physical Damage
+{ Suffix Modifier \"of Precision\" (Tier: 2) }
++25 to Dexterity
+";
+    let item = parse_clipboard(&data, text).unwrap();
+    assert_eq!(item.rarity, Some(ItemRarity::Rare));
+    assert_eq!(item.category, Some(Category::Known(ItemCategory::Crossbow)));
+    assert_eq!(item.quality, Some(20));
+    assert_eq!(item.item_level, Some(82));
+    assert_eq!(item.weapon.reload, Some(0.85));
+    assert_eq!(item.sockets.as_ref().and_then(|s| s.rune), Some(2));
+    assert!(item.weapon.elemental.is_some());
+
+    let presets = create_presets(&data, &item, &opts()).unwrap();
+    let active = presets.presets.iter().find(|p| p.id == presets.active).unwrap();
+    let req = serde_json::to_value(create_trade_request(&data, &active.filters, &active.stats).unwrap()).unwrap();
+
+    // PoE 2 puts category, quality, and ilvl under type_filters, and weapon/armour stats under equipment_filters.
+    assert_eq!(
+        req["query"]["filters"]["type_filters"]["filters"]["category"]["option"],
+        "weapon.crossbow"
+    );
+    assert_eq!(req["query"]["filters"]["type_filters"]["filters"]["quality"]["min"], 20);
+    assert!(req["query"]["filters"].get("weapon_filters").is_none());
+    assert!(req["query"]["filters"].get("armour_filters").is_none());
+    assert!(req["query"]["filters"].get("socket_filters").is_none());
+}
+
+#[test]
+fn poe2_waystone_parses_tier_and_builds_map_request() {
+    let data = poe2_data();
+    let text = "\
+Item Class: Waystones
+Rarity: Rare
+Blighted Path
+Waystone (Tier 15)
+--------
+Waystone Tier: 15
+Revives Available: 2
+Item Rarity: +45% (augmented)
+Pack Size: +20% (augmented)
+Magic Monsters: +30% (augmented)
+Rare Monsters: +25% (augmented)
+Waystone Drop Chance: +180% (augmented)
+--------
+Item Level: 81
+";
+    let item = parse_clipboard(&data, text).unwrap();
+    assert_eq!(item.map.tier, Some(15));
+    assert_eq!(item.map.revives, Some(2));
+    assert_eq!(item.map.item_rarity, Some(45));
+    assert_eq!(item.map.pack_size, Some(20));
+    assert_eq!(item.map.magic_monsters, Some(30));
+    assert_eq!(item.map.rare_monsters, Some(25));
+    assert_eq!(item.map.waystone_drop_chance, Some(180));
+
+    let presets = create_presets(&data, &item, &opts()).unwrap();
+    let active = presets.presets.iter().find(|p| p.id == presets.active).unwrap();
+    let req = serde_json::to_value(create_trade_request(&data, &active.filters, &active.stats).unwrap()).unwrap();
+    assert_eq!(req["query"]["filters"]["map_filters"]["filters"]["map_tier"]["min"], 15);
+}
+
+#[test]
+fn poe2_unidentified_tiered_and_sanctified_flags_flow_to_request() {
+    let data = poe2_data();
+    let text = "\
+Item Class: Rings
+Rarity: Rare
+Gold Ring
+--------
+Item Level: 80
+--------
+Unidentified (Tier 4)
+--------
+Sanctified
+";
+    let item = parse_clipboard(&data, text).unwrap();
+    assert!(item.status.is_unidentified);
+    assert_eq!(item.status.unidentified_tier, Some(4));
+    assert!(item.status.is_sanctified);
+
+    let presets = create_presets(&data, &item, &opts()).unwrap();
+    let active = presets.presets.iter().find(|p| p.id == presets.active).unwrap();
+    let req = serde_json::to_value(create_trade_request(&data, &active.filters, &active.stats).unwrap()).unwrap();
+    assert_eq!(
+        req["query"]["filters"]["misc_filters"]["filters"]["unidentified_tier"]["min"],
+        4
+    );
+    assert_eq!(
+        req["query"]["filters"]["misc_filters"]["filters"]["sanctified"]["option"],
+        "true"
+    );
+}
+
+#[test]
+fn poe2_ninja_exchange_and_stash_prices() {
+    let data = poe2_data();
+    let cx = br#"{
+      "core": {"rates": {"exalted": 300.0, "chaos": 15.0}},
+      "items": [
+        {"id": "exalted", "name": "Exalted Orb", "detailsId": "exalted-orb"},
+        {"id": "alch", "name": "Orb of Alchemy", "detailsId": "orb-of-alchemy"}
+      ],
+      "lines": [
+        {"id": "exalted", "primaryValue": 0.0033333333, "sparkline": {"data": [1.0, 2.0]}},
+        {"id": "alch", "primaryValue": 0.01, "sparkline": {"data": [0.0, 1.0]}}
+      ]
+    }"#;
+    let stash = br#"{
+      "core": {"rates": {"exalted": 300.0, "chaos": 15.0}},
+      "lines": [
+        {"name": "Temporalis", "baseType": "Silk Robe", "detailsId": "temporalis-silk-robe", "primaryValue": 50.0}
+      ]
+    }"#;
+
+    let mut raw: Vec<Option<Vec<u8>>> = vec![None; 24];
+    raw[0] = Some(cx.to_vec()); // Currency (exchange)
+    raw[16] = Some(stash.to_vec()); // UniqueArmours (stash)
+
+    let db = NinjaDb::from_poe2_overviews("Conquerors of Wraeclast", None, &raw).unwrap();
+    assert_eq!(db.core_unit(), "ex");
+    assert_eq!(db.divine_rate(), Some(300.0));
+
+    let alch = parse_clipboard(
+        &data,
+        "Item Class: Stackable Currency\nRarity: Currency\nOrb of Alchemy\n--------\nStack Size: 5/20\n",
+    )
+    .unwrap();
+    let id = get_details_id(&alch).unwrap();
+    let found = db.find(&id.ns, &id.name, id.variant.as_deref()).unwrap();
+    assert!((found.info.chaos - 3.0).abs() < 1e-6);
+    assert_eq!(
+        found.url,
+        "https://poe.ninja/poe2/economy/conquerorsofwraeclast/currency/orb-of-alchemy"
+    );
+
+    let divine = db.find("ITEM", "Divine Orb", None).unwrap();
+    assert_eq!(divine.info.chaos, 300.0);
+
+    let uniq = db.find("UNIQUE", "Temporalis", Some("Silk Robe")).unwrap();
+    assert_eq!(uniq.info.chaos, 15000.0);
+    assert_eq!(
+        uniq.url,
+        "https://poe.ninja/poe2/economy/conquerorsofwraeclast/unique-armours/temporalis-silk-robe"
+    );
+}
+
+#[test]
+fn poe2_default_league_picks_challenge_league() {
+    let leagues: Vec<String> = ["Conquerors of Wraeclast", "HC Conquerors of Wraeclast", "Standard"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    assert_eq!(
+        default_league_for(&leagues, Game::Poe2),
+        Some("Conquerors of Wraeclast")
+    );
+    assert_eq!(default_league_for(&["Standard".into()], Game::Poe2), Some("Standard"));
+}
