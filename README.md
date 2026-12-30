@@ -15,7 +15,7 @@ nix profile install github:owl-corp/gold
 3. Bind keys in Hyprland:
 
 ```lua
-hl.bind("CTRL + D", hl.dsp.exec_cmd("gold ctl price-check"), { non_consuming = true })
+hl.bind("CTRL + E", hl.dsp.exec_cmd("gold ctl price-check"), { non_consuming = true })
 hl.bind("F5", hl.dsp.exec_cmd("gold ctl chat /hideout --send"), { non_consuming = true })
 ```
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Try the working tree without touching the installed daemon or overlay.
-#   scripts/dev.sh          build, (re)start a dev daemon and a dev overlay, bind Ctrl+D to the dev build
+#   scripts/dev.sh          build, (re)start a dev daemon and a dev overlay, bind Ctrl+E to the dev build
 #   scripts/dev.sh stop     stop them and remove the bind
 #   scripts/dev.sh logs     follow their logs
 # While the dev daemon runs, `gold ctl` talks to it instead of the installed one; the installed
@@ -41,7 +41,7 @@ case "${1:-start}" in
       sleep 1
     done
     echo "$status"
-    hyprctl eval "GOLD_DEV_BIND = hl.bind('CTRL + D', hl.dsp.exec_cmd('$gold ctl price-check'), { non_consuming = true })"
+    hyprctl eval "GOLD_DEV_BIND = hl.bind('CTRL + E', hl.dsp.exec_cmd('$gold ctl price-check'), { non_consuming = true })"
     ;;
   *) echo "usage: dev.sh [start|stop|logs]"; exit 1 ;;
 esac
