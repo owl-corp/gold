@@ -98,6 +98,7 @@ struct StaticEntry {
 
 #[derive(Deserialize)]
 struct Known {
+    #[serde(default)]
     name: String,
     namespace: String,
 }

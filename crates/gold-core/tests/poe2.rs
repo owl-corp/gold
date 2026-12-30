@@ -212,3 +212,74 @@ fn poe2_default_league_picks_challenge_league() {
     );
     assert_eq!(default_league_for(&["Standard".into()], Game::Poe2), Some("Standard"));
 }
+
+#[test]
+fn poe2_reverie_unique_parses_and_builds_trade_request() {
+    let data = poe2_data();
+    let text = "\
+Item Class: Body Armours
+Rarity: Unique
+Reverie
+Shaman Mantle
+--------
+Armour: 267 (augmented)
+Energy Shield: 85 (augmented)
+--------
+Requires: Level 28, 25 (augmented) Str, 25 (augmented) Int
+--------
+Item Level: 65
+--------
+Grants Skill: Level 14 Rite of Restoration
+--------
+{ Unique Modifier — Armour, Energy Shield }
+107(100-150)% increased Armour and Energy Shield
+{ Unique Modifier — Elemental, Fire, Resistance }
+-10% to Fire Resistance
+{ Unique Modifier — Chaos, Resistance }
++21(17-23)% to Chaos Resistance
+{ Unique Modifier }
+Cannot use Life Flasks
+Non-Unique Life Flasks apply their Effects constantly
+Recovery from Life Flasks cannot be Instant
+Recovery from your Life Flasks cannot be applied to anything other than you — Unscalable Value
+{ Unique Modifier }
+60(70-60)% less Life Flask Recovery
+";
+    let item = parse_clipboard(&data, text).unwrap();
+    assert_eq!(item.rarity, Some(ItemRarity::Unique));
+    assert_eq!(item.info.ref_name, "Reverie");
+    assert_eq!(item.category, Some(Category::Known(ItemCategory::BodyArmour)));
+    assert!(item.unknown_modifiers.is_empty(), "{:?}", item.unknown_modifiers);
+
+    let presets = create_presets(&data, &item, &opts()).unwrap();
+    let active = presets.presets.iter().find(|p| p.id == presets.active).unwrap();
+    let req = serde_json::to_value(create_trade_request(&data, &active.filters, &active.stats).unwrap()).unwrap();
+    assert_eq!(req["query"]["name"], "Reverie");
+    assert_eq!(req["query"]["type"], "Shaman Mantle");
+}
+
+#[test]
+fn poe2_items_ndjson_has_no_unnamed_or_broken_uniques() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/poe2/en/items.ndjson");
+    let content = std::fs::read_to_string(&path).unwrap();
+    let data = poe2_data();
+    for (idx, line) in content.lines().enumerate() {
+        let v: serde_json::Value = serde_json::from_str(line).unwrap();
+        let name = v.get("name").and_then(serde_json::Value::as_str).unwrap_or("");
+        assert!(!name.is_empty(), "items.ndjson line {} has no name", idx + 1);
+        if v.get("namespace").and_then(serde_json::Value::as_str) == Some("UNIQUE") {
+            let base = v["unique"]["base"].as_str().unwrap();
+            assert!(
+                data.items.by_ref("ITEM", base).is_some(),
+                "unique {name:?} references missing base {base:?}"
+            );
+            let variants = data.items.by_translated("UNIQUE", name).unwrap();
+            assert!(
+                variants
+                    .iter()
+                    .any(|u| u.unique.as_ref().is_some_and(|u| u.base == base)),
+                "unique {name:?} on base {base:?} is not reachable (variants not contiguous)"
+            );
+        }
+    }
+}

@@ -102,7 +102,7 @@ fn map_presets(data: &GameData, item: &ParsedItem, opts: &PresetOptions, cat: Op
 pub fn create_presets(data: &GameData, item: &ParsedItem, opts: &PresetOptions) -> Result<Presets> {
     use ItemCategory::{
         AbyssJewel, Charm, Chart, ClusterJewel, Flask, HeistBlueprint, HeistContract, Idol, Invitation, Jewel, Map,
-        MemoryLine, SanctumRelic, Sentinel, Tincture,
+        MemoryLine, Relic, SanctumRelic, Sentinel, Tincture,
     };
     let name = item.info.ref_name.as_str();
     if name == "Expedition Logbook" {
@@ -132,7 +132,7 @@ pub fn create_presets(data: &GameData, item: &ParsedItem, opts: &PresetOptions) 
         || item.rarity == Some(ItemRarity::Normal)
         || (cat == Some(Flask) && !unique)
         || (cat == Some(Tincture) && !unique)
-        || (cat == Some(SanctumRelic) && !unique)
+        || (matches!(cat, Some(SanctumRelic | Relic)) && !unique)
         || (cat == Some(Idol) && !unique)
         || matches!(
             cat,

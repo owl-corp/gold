@@ -54,8 +54,8 @@ const fn poe2_category_to_trade_id(c: ItemCategory) -> Option<&'static str> {
     use ItemCategory::{
         Amulet, Belt, BodyArmour, Boots, Bow, Buckler, Charm, Claw, CrestShield, Crossbow, Dagger, FishingRod, Flail,
         Flask, Focus, Gloves, Helmet, Jewel, Map, MapFragment, MetaGem, OneHandedAxe, OneHandedMace, OneHandedSword,
-        Quiver, Ring, SanctumRelic, Sceptre, Shield, SkillGem, Spear, Staff, SupportGem, Tablet, Talisman, Targe, Trap,
-        TwoHandedAxe, TwoHandedMace, TwoHandedSword, Wand, Warstaff, Waystone,
+        Quiver, Relic, Ring, SanctumRelic, Sceptre, Shield, SkillGem, Spear, Staff, SupportGem, Tablet, Talisman,
+        Targe, Trap, TwoHandedAxe, TwoHandedMace, TwoHandedSword, Wand, Warstaff, Waystone,
     };
     Some(match c {
         Map => "map",
@@ -100,7 +100,7 @@ const fn poe2_category_to_trade_id(c: ItemCategory) -> Option<&'static str> {
         SkillGem => "gem.activegem",
         SupportGem => "gem.supportgem",
         MetaGem => "gem.metagem",
-        SanctumRelic => "sanctum.relic",
+        SanctumRelic | Relic => "sanctum.relic",
         _ => return None,
     })
 }

@@ -246,12 +246,15 @@ async fn placement() -> Result<Placement> {
 
 /// Whether the search starts by itself when the overlay opens (`smartInitialSearch`).
 fn search_on_open(game: Game, item: &ParsedItem, preset: &FilterPreset) -> bool {
-    use ItemCategory::{Charm, HeistBlueprint, HeistContract, Idol, SanctumRelic};
+    use ItemCategory::{Charm, HeistBlueprint, HeistContract, Idol, Relic, SanctumRelic};
     let cat = known(&item.category);
     item.rarity == Some(ItemRarity::Unique)
         || preset.id == "filters.preset_bulk"
         || item.map.completion_reward.is_some()
-        || matches!(cat, Some(HeistContract | HeistBlueprint | SanctumRelic | Charm | Idol))
+        || matches!(
+            cat,
+            Some(HeistContract | HeistBlueprint | SanctumRelic | Relic | Charm | Idol)
+        )
         || (cat.and_then(|c| category_to_trade_id_for(game, c)).is_none() && item.info.ref_name != "Mercenary Warrant")
         || item.status.is_unidentified
         || item.mod_marks.is_veiled
