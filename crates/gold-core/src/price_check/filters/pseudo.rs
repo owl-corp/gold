@@ -8,6 +8,7 @@ use crate::parser::item::{ItemRarity, ParsedItem};
 use crate::parser::meta::{is_armour, is_weapon, known, ItemCategory};
 use crate::parser::modifiers::{ModifierType, StatCalculated, StatRoll, StatSource};
 use crate::parser::stat_translations::{ParsedStat, Roll};
+use crate::Game;
 use anyhow::{anyhow, Result};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -23,8 +24,14 @@ pub fn pseudo_stat(data: &GameData, ref_: &str) -> Option<Stat> {
             .iter()
             .find(|s| s.ref_ == ref_ && s.trade.ids.contains_key("pseudo"))
             .cloned(),
-        StatOrGroup::Stat(s) => Some((**s).clone()),
+        StatOrGroup::Stat(s) if s.trade.ids.contains_key("pseudo") => Some((**s).clone()),
+        StatOrGroup::Stat(_) => None,
     }
+}
+
+// PoE 2 stat refs omit the leading `+` that PoE 1 uses (`# to Strength` vs `+# to Strength`).
+fn ref_matches(game: Game, stat_ref: &str, rule_ref: &str) -> bool {
+    stat_ref == rule_ref || (game == Game::Poe2 && rule_ref.strip_prefix('+') == Some(stat_ref))
 }
 
 struct ResInfo {
@@ -259,19 +266,21 @@ fn resistance_attribute_rules() -> Vec<Rule> {
     ]
 }
 
-fn life_mana_rules() -> [Rule; 2] {
+fn life_mana_rules(game: Game) -> [Rule; 2] {
     let with_attributes = |base: &'static str, attr: &str| -> Vec<RuleStat> {
         let mut stats = vec![req(base)];
-        stats.extend(
-            ATTRIBUTES
-                .iter()
-                .filter(|i| i.attributes.contains(&attr))
-                .map(|i| RuleStat {
-                    multiplier: 5.0 / 10.0,
-                    keep: true,
-                    ..rs(i.ref_)
-                }),
-        );
+        if game == Game::Poe1 {
+            stats.extend(
+                ATTRIBUTES
+                    .iter()
+                    .filter(|i| i.attributes.contains(&attr))
+                    .map(|i| RuleStat {
+                        multiplier: 5.0 / 10.0,
+                        keep: true,
+                        ..rs(i.ref_)
+                    }),
+            );
+        }
         stats
     };
     [
@@ -435,9 +444,9 @@ fn regen_rules() -> Vec<Rule> {
     ]
 }
 
-fn rules() -> Vec<Rule> {
+fn rules(game: Game) -> Vec<Rule> {
     let mut out = resistance_attribute_rules();
-    out.extend(life_mana_rules());
+    out.extend(life_mana_rules(game));
     out.extend(speed_crit_rules());
     out.extend(damage_rules());
     out.extend(regen_rules());
@@ -447,12 +456,13 @@ fn rules() -> Vec<Rule> {
 /// Drops the modifiers the pseudo stats replaced, then keeps one resistance and attribute
 /// filter per group when they say the same thing.
 fn resolve_groups(ctx: &mut Ctx, by_group: &BTreeMap<&str, Vec<String>>, applied: &[Rule]) {
+    let game = ctx.data.game;
     let rarity = ctx.item.rarity;
     ctx.stats_by_type.retain(|m| {
         !applied.iter().any(|r| {
             r.stats
                 .iter()
-                .any(|s| m.stat.ref_ == s.ref_ && (!s.keep || rarity != Some(ItemRarity::Unique)))
+                .any(|s| ref_matches(game, &m.stat.ref_, s.ref_) && (!s.keep || rarity != Some(ItemRarity::Unique)))
         })
     });
 
@@ -518,14 +528,15 @@ fn resolve_groups(ctx: &mut Ctx, by_group: &BTreeMap<&str, Vec<String>>, applied
 }
 
 pub fn filter_pseudo(ctx: &mut Ctx) -> Result<()> {
+    let game = ctx.data.game;
     let mut by_group: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     let mut applied: Vec<Rule> = Vec::new();
 
-    'rules: for rule in rules() {
+    'rules: for rule in rules(game) {
         let mut sources: Vec<StatSource> = Vec::new();
         for calc in &ctx.stats_by_type {
             for source in &calc.sources {
-                let Some(info) = rule.stats.iter().find(|s| s.ref_ == calc.stat.ref_) else {
+                let Some(info) = rule.stats.iter().find(|s| ref_matches(game, &calc.stat.ref_, s.ref_)) else {
                     continue;
                 };
                 let c = source
@@ -548,7 +559,7 @@ pub fn filter_pseudo(ctx: &mut Ctx) -> Result<()> {
 
         if rule.stats.iter().any(|s| s.required) {
             for s in rule.stats.iter().filter(|s| s.required) {
-                if !sources.iter().any(|src| src.stat.stat.ref_ == s.ref_) {
+                if !sources.iter().any(|src| ref_matches(game, &src.stat.stat.ref_, s.ref_)) {
                     continue 'rules;
                 }
             }
@@ -569,8 +580,16 @@ pub fn filter_pseudo(ctx: &mut Ctx) -> Result<()> {
             }
         }
 
-        let pseudo =
-            pseudo_stat(ctx.data, rule.pseudo).ok_or_else(|| anyhow!("missing pseudo stat {}", rule.pseudo))?;
+        let pseudo = match pseudo_stat(ctx.data, rule.pseudo).or_else(|| {
+            (game == Game::Poe2)
+                .then(|| rule.pseudo.strip_prefix('+').and_then(|r| pseudo_stat(ctx.data, r)))
+                .flatten()
+        }) {
+            Some(p) => p,
+            // PoE 2 trade only exposes a subset of PoE 1 pseudo stats; leave unmatched mods as explicit.
+            None if game == Game::Poe2 => continue,
+            None => return Err(anyhow!("missing pseudo stat {}", rule.pseudo)),
+        };
         let mut filter = calculated_stat_to_filter(
             ctx.data,
             &StatCalculated {

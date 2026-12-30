@@ -356,6 +356,68 @@ Leech 6.15(6-6.9)% of Physical Attack Damage as Mana
         "pseudo.pseudo_number_of_empty_prefix_mods"
     );
     assert_eq!(empty_group["filters"][0]["value"]["min"], 1);
+    assert!(
+        active.stats.iter().all(|s| !s.trade_id.is_empty()),
+        "every filter should have a trade id: {:?}",
+        active.stats
+    );
+}
+
+#[test]
+fn poe2_rare_ring_skips_missing_pseudo_stats_and_resolves_available_ones() {
+    let data = poe2_data();
+    let text = "\
+Item Class: Rings
+Rarity: Rare
+Phoenix Gyre
+Prismatic Ring
+--------
+Requires: Level 60
+--------
+Item Level: 81
+--------
+{ Implicit Modifier — Elemental, Fire, Cold, Lightning, Resistance }
++10(7-10)% to all Elemental Resistances
+--------
+{ Prefix Modifier \"Blue\" (Tier: 2) — Mana }
++156(150-164) to maximum Mana
+{ Prefix Modifier \"Cremating\" (Tier: 1) — Damage, Elemental, Fire, Attack }
+Adds 26(25-29) to 43(37-45) Fire damage to Attacks
+{ Prefix Modifier \"Hoarder's\" (Tier: 1) }
+19(16-19)% increased Rarity of Items found
+{ Suffix Modifier \"of Sortilege\" (Tier: 2) — Caster, Speed }
+18(17-18)% increased Cast Speed
+{ Suffix Modifier \"of the Leviathan\" (Tier: 2) — Attribute }
++30(28-30) to Strength
+{ Suffix Modifier \"of the Jaguar\" (Tier: 2) — Attribute }
++29(28-30) to Dexterity
+";
+    let item = parse_clipboard(&data, text).unwrap();
+    let presets = create_presets(&data, &item, &opts()).unwrap();
+    let active = presets.presets.iter().find(|p| p.id == presets.active).unwrap();
+
+    assert!(
+        active.stats.iter().all(|s| !s.trade_id.is_empty()),
+        "every filter should have a trade id: {:?}",
+        active.stats
+    );
+    let ids: Vec<&str> = active
+        .stats
+        .iter()
+        .flat_map(|s| s.trade_id.iter().map(String::as_str))
+        .collect();
+    assert!(ids.contains(&"pseudo.pseudo_total_elemental_resistance"));
+    assert!(ids.contains(&"pseudo.pseudo_total_mana"));
+    assert!(ids.contains(&"pseudo.pseudo_total_strength"));
+    assert!(ids.contains(&"pseudo.pseudo_total_dexterity"));
+    // Cast Speed has no pseudo stat in PoE 2 and must stay as its explicit filter.
+    assert!(ids.contains(&"explicit.stat_2891184298"));
+
+    let req = serde_json::to_value(create_trade_request(&data, &active.filters, &active.stats).unwrap()).unwrap();
+    let filters = req["query"]["stats"][0]["filters"].as_array().unwrap();
+    assert!(filters
+        .iter()
+        .any(|f| f["id"] == "pseudo.pseudo_total_elemental_resistance" && f["disabled"] == false));
 }
 
 #[test]
