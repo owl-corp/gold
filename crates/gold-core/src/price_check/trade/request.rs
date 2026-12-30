@@ -708,14 +708,6 @@ fn apply_property_stats(
         if first == "item.has_empty_modifier" {
             let which = stat.option.as_ref().map_or(0, |o| o.value as usize).min(2);
             let pick = |names: [&'static str; 3]| names.get(which).copied().unwrap_or_default();
-            let crafted = pseudo_id(
-                data,
-                pick([
-                    "# Crafted Modifiers",
-                    "# Crafted Prefix Modifiers",
-                    "# Crafted Suffix Modifiers",
-                ]),
-            )?;
             let empty = pseudo_id(
                 data,
                 pick([
@@ -724,19 +716,36 @@ fn apply_property_stats(
                     "# Empty Suffix Modifiers",
                 ]),
             )?;
-            let total = pseudo_id(data, "# Modifiers")?;
             let at_least = |id: &str, min: f64| StatQuery {
                 id: id.to_string(),
                 value: Range::new(Some(min), None),
                 disabled: stat.disabled,
             };
 
-            for (other, min) in [(&crafted, 1.0), (&total, 6.0)] {
+            if data.game == Game::Poe2 {
+                // PoE 2 has no bench-crafted prefix/suffix stats; check for an open slot directly.
                 extra_groups.push(StatGroup::count(
-                    Range::new(Some(1.0), Some(1.0)),
+                    Range::new(Some(1.0), None),
                     stat.disabled,
-                    vec![exactly_one(&empty, stat.disabled), at_least(other, min)],
+                    vec![at_least(&empty, 1.0)],
                 ));
+            } else {
+                let crafted = pseudo_id(
+                    data,
+                    pick([
+                        "# Crafted Modifiers",
+                        "# Crafted Prefix Modifiers",
+                        "# Crafted Suffix Modifiers",
+                    ]),
+                )?;
+                let total = pseudo_id(data, "# Modifiers")?;
+                for (other, min) in [(&crafted, 1.0), (&total, 6.0)] {
+                    extra_groups.push(StatGroup::count(
+                        Range::new(Some(1.0), Some(1.0)),
+                        stat.disabled,
+                        vec![exactly_one(&empty, stat.disabled), at_least(other, min)],
+                    ));
+                }
             }
         }
 

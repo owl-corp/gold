@@ -296,6 +296,52 @@ Item Level: 82
 }
 
 #[test]
+fn poe2_rare_with_open_prefix_uses_empty_prefix_pseudo_stat() {
+    let data = poe2_data();
+    let text = "\
+Item Class: Rings
+Rarity: Rare
+Oblivion Circle
+Gold Ring
+--------
+Requires: Level 56
+--------
+Item Level: 80
+--------
+{ Implicit Modifier }
+11(6-15)% increased Rarity of Items found
+--------
+{ Prefix Modifier \"Rotund\" (Tier: 2) — Life }
++111(100-119) to maximum Life
+{ Prefix Modifier \"Aqua\" (Tier: 7) — Mana }
++65(65-79) to maximum Mana
+{ Suffix Modifier \"of the Arid\" (Tier: 1) — Mana, Physical, Attack }
+Leech 6.15(6-6.9)% of Physical Attack Damage as Mana
+{ Suffix Modifier \"of Magma\" (Tier: 2) — Elemental, Fire, Resistance }
++37(36-40)% to Fire Resistance
+{ Suffix Modifier \"of Bliss\" (Tier: 3) — Mana }
+46(40-49)% increased Mana Regeneration Rate
+";
+    let item = parse_clipboard(&data, text).unwrap();
+    let presets = create_presets(&data, &item, &opts()).unwrap();
+    let active = presets.presets.iter().find(|p| p.id == presets.active).unwrap();
+    let req = serde_json::to_value(create_trade_request(&data, &active.filters, &active.stats).unwrap()).unwrap();
+
+    let empty_group = req["query"]["stats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["type"] == "count")
+        .unwrap();
+    assert_eq!(empty_group["disabled"], true);
+    assert_eq!(
+        empty_group["filters"][0]["id"],
+        "pseudo.pseudo_number_of_empty_prefix_mods"
+    );
+    assert_eq!(empty_group["filters"][0]["value"]["min"], 1);
+}
+
+#[test]
 fn poe2_items_ndjson_has_no_unnamed_or_broken_uniques() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/poe2/en/items.ndjson");
     let content = std::fs::read_to_string(&path).unwrap();
