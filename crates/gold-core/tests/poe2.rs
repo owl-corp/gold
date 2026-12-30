@@ -259,6 +259,43 @@ Recovery from your Life Flasks cannot be applied to anything other than you — 
 }
 
 #[test]
+fn poe2_normal_crafting_base_filters_to_normal_and_falls_back_to_nonunique() {
+    let data = poe2_data();
+    let text = "\
+Item Class: Amulets
+Rarity: Normal
+Stellar Amulet
+--------
+Requirements: Level 12
+--------
+Item Level: 82
+--------
++7 to all Attributes (implicit)
+";
+    let item = parse_clipboard(&data, text).unwrap();
+    assert_eq!(item.rarity, Some(ItemRarity::Normal));
+
+    let presets = create_presets(&data, &item, &opts()).unwrap();
+    let mut active = presets.presets.into_iter().find(|p| p.id == presets.active).unwrap();
+    let rarity = active.filters.rarity.as_ref().unwrap();
+    assert_eq!(rarity.value, "normal");
+    assert!(!rarity.disabled);
+
+    let req = serde_json::to_value(create_trade_request(&data, &active.filters, &active.stats).unwrap()).unwrap();
+    assert_eq!(
+        req["query"]["filters"]["type_filters"]["filters"]["rarity"]["option"],
+        "normal"
+    );
+
+    active.filters.rarity.as_mut().unwrap().disabled = true;
+    let req = serde_json::to_value(create_trade_request(&data, &active.filters, &active.stats).unwrap()).unwrap();
+    assert_eq!(
+        req["query"]["filters"]["type_filters"]["filters"]["rarity"]["option"],
+        "nonunique"
+    );
+}
+
+#[test]
 fn poe2_items_ndjson_has_no_unnamed_or_broken_uniques() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/poe2/en/items.ndjson");
     let content = std::fs::read_to_string(&path).unwrap();

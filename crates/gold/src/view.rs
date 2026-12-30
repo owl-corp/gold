@@ -267,10 +267,10 @@ fn trade_filters_view(s: &Session) -> Option<TradeFiltersView> {
             on: any,
         });
     }
-    if let Some(r) = f.rarity.as_ref().filter(|r| r.value == "magic") {
+    if let Some(r) = f.rarity.as_ref().filter(|r| matches!(r.value, "normal" | "magic")) {
         toggles.push(TradeToggle {
-            key: TradeKey::MagicOnly,
-            text: "magic only".into(),
+            key: TradeKey::Rarity,
+            text: format!("{} only", r.value),
             on: !r.disabled,
         });
     }
@@ -785,5 +785,53 @@ mod tests {
             assert_eq!(toggle["text"], label);
             assert_eq!(toggle["on"], on);
         }
+    }
+
+    #[test]
+    fn poe2_normal_item_shows_normal_only_toggle() {
+        use gold_core::price_check::filters::presets::{create_presets, PresetOptions};
+        let data = GameData::load_for(
+            gold_core::Game::Poe2,
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
+            None,
+        )
+        .unwrap();
+        let opts = PresetOptions {
+            league: "Conquerors of Wraeclast".into(),
+            currency: None,
+            collapse_listings: "api",
+            activate_stock_filter: false,
+        };
+        let text = "Item Class: Amulets\nRarity: Normal\nStellar Amulet\n--------\nItem Level: 82\n";
+        let item = parse_clipboard(&data, text).unwrap();
+        let presets = create_presets(&data, &item, &opts).unwrap().presets;
+        let v = serde_json::to_value(render(&Session {
+            epoch: 1,
+            game: gold_core::Game::Poe2,
+            item,
+            place: Placement {
+                screen: "DP-1".into(),
+                x: 0,
+                y: 0,
+            },
+            presets,
+            active: 0,
+            ninja: None,
+            search: SearchState::Idle,
+            search_gen: 0,
+            note: None,
+            show_hidden: false,
+            fetching_more: false,
+            candidates: vec![],
+        }))
+        .unwrap();
+        let toggle = v["tradeFilters"]["toggles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["key"] == "rarity")
+            .unwrap();
+        assert_eq!(toggle["text"], "normal only");
+        assert_eq!(toggle["on"], true);
     }
 }

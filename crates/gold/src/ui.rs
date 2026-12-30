@@ -61,7 +61,7 @@ pub enum Action {
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TradeKey {
-    MagicOnly,
+    Rarity,
     ItemLevel,
     Quality,
     /// Search the whole item category (any boots) instead of this exact base (Fugitive Boots).

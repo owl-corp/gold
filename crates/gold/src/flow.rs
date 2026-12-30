@@ -298,8 +298,8 @@ fn start_search(app: &Arc<App>, ui: &Ui, epoch: u64) {
 /// Flips or cycles one trade filter. Returns whether it changed.
 fn apply_trade_filter(f: &mut ItemFilters, key: TradeKey) -> bool {
     match key {
-        TradeKey::MagicOnly => match &mut f.rarity {
-            Some(r) if r.value == "magic" => {
+        TradeKey::Rarity => match &mut f.rarity {
+            Some(r) if matches!(r.value, "normal" | "magic") => {
                 r.disabled = !r.disabled;
                 true
             }
@@ -498,5 +498,29 @@ mod tests {
         assert!(found
             .iter()
             .all(|u| u.unique.as_ref().is_some_and(|u| u.base == "Leather Belt")));
+    }
+
+    #[test]
+    fn rarity_trade_key_toggles_normal_and_magic_only() {
+        let data = GameData::load_for(
+            Game::Poe2,
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
+            None,
+        )
+        .unwrap();
+        let opts = PresetOptions {
+            league: "Conquerors of Wraeclast".into(),
+            currency: None,
+            collapse_listings: "api",
+            activate_stock_filter: false,
+        };
+        let text = "Item Class: Amulets\nRarity: Normal\nStellar Amulet\n--------\nItem Level: 82\n";
+        let item = parse_clipboard(&data, text).unwrap();
+        let mut filters = create_presets(&data, &item, &opts).unwrap().presets.remove(0).filters;
+        assert!(!filters.rarity.as_ref().unwrap().disabled);
+        assert!(apply_trade_filter(&mut filters, TradeKey::Rarity));
+        assert!(filters.rarity.as_ref().unwrap().disabled);
+        assert!(apply_trade_filter(&mut filters, TradeKey::Rarity));
+        assert!(!filters.rarity.as_ref().unwrap().disabled);
     }
 }

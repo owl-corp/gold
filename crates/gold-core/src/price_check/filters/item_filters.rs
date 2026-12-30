@@ -235,7 +235,12 @@ fn apply_item_search(
 }
 
 /// Quality, sockets, corruption and rarity filters.
-fn apply_quality_corruption_rarity(item: &ParsedItem, opts: &CreateOptions, filters: &mut ItemFilters) {
+fn apply_quality_corruption_rarity(
+    game: crate::Game,
+    item: &ParsedItem,
+    opts: &CreateOptions,
+    filters: &mut ItemFilters,
+) {
     let info = &item.info;
     if let Some(charge) = item.sentinel_charge {
         filters.sentinel_charge = Some(FilterNumeric::new(charge, false));
@@ -299,6 +304,17 @@ fn apply_quality_corruption_rarity(item: &ParsedItem, opts: &CreateOptions, filt
         // a magic item with the wanted mods is worth more than a full rare with them: search magic only
         filters.rarity = Some(Rarity {
             value: "magic",
+            disabled: false,
+        });
+    } else if game == crate::Game::Poe2
+        && info.craftable.is_some()
+        && item.rarity == Some(ItemRarity::Normal)
+        && !is_consumable_craftable(cat(item))
+        && !is_magic_only_or_unique(cat(item))
+    {
+        // PoE 2 has no Orb of Scouring, so normal crafting bases are priced separately
+        filters.rarity = Some(Rarity {
+            value: "normal",
             disabled: false,
         });
     } else if info.craftable.is_some() && matches!(item.rarity, Some(ItemRarity::Normal | ItemRarity::Rare)) {
@@ -524,7 +540,7 @@ pub fn create_filters(data: &GameData, item: &ParsedItem, opts: &CreateOptions) 
     }
 
     apply_item_search(data, item, opts, &mut filters)?;
-    apply_quality_corruption_rarity(item, opts, &mut filters);
+    apply_quality_corruption_rarity(data.game, item, opts, &mut filters);
     apply_toggles(item, opts, &mut filters);
     apply_item_level(item, opts, &mut filters);
     apply_status_and_area_filters(data, item, &mut filters);
