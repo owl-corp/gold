@@ -5,9 +5,10 @@ use gold_core::leagues::default_league_for;
 use gold_core::parser::item::ItemRarity;
 use gold_core::parser::meta::{Category, ItemCategory};
 use gold_core::parser::parse_clipboard;
-use gold_core::price_check::details::get_details_id;
+use gold_core::price_check::details::get_details_id_for;
 use gold_core::price_check::filters::presets::{create_presets, PresetOptions};
 use gold_core::price_check::ninja::NinjaDb;
+use gold_core::price_check::related::find_group_for;
 use gold_core::price_check::trade::request::create_trade_request;
 use gold_core::Game;
 use std::path::Path;
@@ -173,6 +174,7 @@ fn poe2_ninja_exchange_and_stash_prices() {
     raw[16] = Some(stash.to_vec()); // UniqueArmours (stash)
 
     let db = NinjaDb::from_poe2_overviews("Conquerors of Wraeclast", None, &raw).unwrap();
+    assert_eq!(db.game(), Game::Poe2);
     assert_eq!(db.core_unit(), "ex");
     assert_eq!(db.divine_rate(), Some(300.0));
 
@@ -181,12 +183,16 @@ fn poe2_ninja_exchange_and_stash_prices() {
         "Item Class: Stackable Currency\nRarity: Currency\nOrb of Alchemy\n--------\nStack Size: 5/20\n",
     )
     .unwrap();
-    let id = get_details_id(&alch).unwrap();
+    let id = get_details_id_for(&alch, Game::Poe2).unwrap();
     let found = db.find(&id.ns, &id.name, id.variant.as_deref()).unwrap();
     assert!((found.info.chaos - 3.0).abs() < 1e-6);
     assert_eq!(
         found.url,
-        "https://poe.ninja/poe2/economy/conquerorsofwraeclast/currency/orb-of-alchemy"
+        "https://poe.ninja/poe2/economy/conquerors-of-wraeclast/currency/orb-of-alchemy"
+    );
+    assert_eq!(
+        db.section_url(&id.ns, &id.name, id.variant.as_deref()),
+        Some("currency")
     );
 
     let divine = db.find("ITEM", "Divine Orb", None).unwrap();
@@ -196,8 +202,19 @@ fn poe2_ninja_exchange_and_stash_prices() {
     assert_eq!(uniq.info.chaos, 15000.0);
     assert_eq!(
         uniq.url,
-        "https://poe.ninja/poe2/economy/conquerorsofwraeclast/unique-armours/temporalis-silk-robe"
+        "https://poe.ninja/poe2/economy/conquerors-of-wraeclast/unique-armours/temporalis-silk-robe"
     );
+    assert_eq!(
+        db.section_url("UNIQUE", "Temporalis", Some("Silk Robe")),
+        Some("unique-armours")
+    );
+
+    let group = find_group_for(Game::Poe2, "ITEM", "Breachstone", None).unwrap();
+    assert!(group.query.iter().any(|q| q == "ITEM::Breach Splinter"));
+    assert!(group
+        .items
+        .iter()
+        .any(|i| i == "UNIQUE::Hand of Wisdom and Action // Spiral Wraps"));
 }
 
 #[test]

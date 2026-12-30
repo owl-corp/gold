@@ -1,0 +1,145 @@
+[
+  {
+    "query": [
+      "ITEM::Ancient Crisis Fragment",
+      "ITEM::Faded Crisis Fragment",
+      "ITEM::Weathered Crisis Fragment"
+    ],
+    "items": [
+      "UNIQUE::Morior Invictus // Grand Regalia",
+      "UNIQUE::Sacred Flame // Shrine Sceptre",
+      "UNIQUE::Prism of Belief // Diamond",
+      "UNIQUE::Solus Ipse // Grand Visage",
+      "UNIQUE::Sine Aequo // Grand Manchettes",
+      "UNIQUE::Ab Aeterno // Grand Cuisses"
+    ]
+  },
+  {
+    "query": [
+      "ITEM::Primary Calamity Fragment",
+      "ITEM::Secondary Calamity Fragment",
+      "ITEM::Tertiary Calamity Fragment"
+    ],
+    "items": [
+      "UNIQUE::Morior Invictus // Grand Regalia",
+      "UNIQUE::Sacred Flame // Shrine Sceptre",
+      "UNIQUE::Prism of Belief // Diamond"
+    ]
+  },
+  {
+    "query": [
+      "ITEM::Cowardly Fate",
+      "ITEM::Deadly Fate",
+      "ITEM::Victorious Fate"
+    ],
+    "items": [
+      "UNIQUE::The Adorned // Diamond",
+      "UNIQUE::Mahuxotl's Machination // Omen Crest Shield",
+      "UNIQUE::Hateforge // Moulded Mitts",
+      "UNIQUE::Glimpse of Chaos // Tribal Mask",
+      "UNIQUE::Zerphi's Genesis // Heavy Belt"
+    ]
+  },
+  {
+    "query": [
+      "ITEM::Breach Splinter",
+      "ITEM::Breachstone"
+    ],
+    "items": [
+      "UNIQUE::Hand of Wisdom and Action // Spiral Wraps",
+      "UNIQUE::Controlled Metamorphosis // Diamond",
+      "UNIQUE::Choir of the Storm // Jade Amulet",
+      "UNIQUE::Xoph's Blood // Amber Amulet",
+      "UNIQUE::Skin of the Loyal // Garment",
+      "UNIQUE::Beyond Reach // Visceral Quiver",
+      "UNIQUE::The Pandemonius // Lapis Amulet"
+    ]
+  },
+  {
+    "query": [
+      "ITEM::Simulacrum Splinter",
+      "ITEM::Simulacrum"
+    ],
+    "items": [
+      "UNIQUE::Melting Maelstrom // Ultimate Mana Flask",
+      "UNIQUE::Megalomaniac // Diamond",
+      "UNIQUE::Strugglescream // Stellar Amulet",
+      "UNIQUE::Collapsing Horizon // Aeonic Quarterstaff",
+      "UNIQUE::Assailum // Closed Helm",
+      "UNIQUE::Perfidy // Knight Armour"
+    ]
+  },
+  {
+    "query": [
+      "ITEM::Petition Splinter",
+      "ITEM::An Audience with the King"
+    ],
+    "items": [
+      "UNIQUE::Ingenuity // Utility Belt",
+      "UNIQUE::From Nothing // Diamond",
+      "UNIQUE::Beetlebite // Threaded Shoes",
+      "UNIQUE::The Burden of Shadows // Chiming Staff",
+      "UNIQUE::Pragmatism // Explorer Armour"
+    ]
+  },
+  {
+    "query": [
+      "ITEM::Runic Splinter",
+      "ITEM::Expedition Logbook"
+    ],
+    "items": [
+      "UNIQUE::Olroth's Resolve // Ultimate Life Flask",
+      "UNIQUE::Svalinn // Crucible Tower Shield",
+      "UNIQUE::Heroic Tragedy // Timeless Jewel",
+      "UNIQUE::Keeper of the Arc // Spiritbone Crown"
+    ]
+  },
+  {
+    "query": [
+      "ITEM::Kulemak's Invitation"
+    ],
+    "items": [
+      "UNIQUE::Grip of Kulemak // Abyssal Signet",
+      "UNIQUE::Undying Hate // Timeless Jewel"
+    ]
+  },
+  {
+    "query": [
+      "UNIQUE::The Last Flame // Incense Relic",
+      "UNIQUE::The Desperate Alliance // Vase Relic",
+      "UNIQUE::The Burden of Leadership // Tapestry Relic",
+      "UNIQUE::The Changing Seasons // Seal Relic",
+      "UNIQUE::The Peacemaker's Draught // Amphora Relic",
+      "UNIQUE::The Remembered Tales // Coffer Relic"
+    ],
+    "items": [
+      "UNIQUE::Temporalis // Silk Robe",
+      "UNIQUE::Against the Darkness // Time-Lost Diamond",
+      "UNIQUE::Sandstorm Visage // Chain Tiara",
+      "UNIQUE::Blessed Bonds // Linen Wraps"
+    ]
+  },
+  {
+    "query": [
+      "ITEM::Origin Core",
+      "ITEM::Origin Cradle",
+      "ITEM::Origin Spark"
+    ],
+    "items": []
+  },
+  {
+    "query": [
+      "ITEM::Sevira's First Signet",
+      "ITEM::Sevira's Second Signet",
+      "ITEM::Sevira's Third Signet"
+    ],
+    "items": []
+  },
+  {
+    "query": [
+      "ITEM::Shattered Triskelion",
+      "ITEM::The Triskelion Reforged"
+    ],
+    "items": []
+  }
+]

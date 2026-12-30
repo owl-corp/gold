@@ -52,10 +52,10 @@ const POE2_OVERVIEWS: &[(&str, &str, &str, bool)] = &[
     ("Fragments", "ITEM", "fragments", true),
     ("Essences", "ITEM", "essences", true),
     ("Runes", "ITEM", "runes", true),
-    ("Ultimatum", "ITEM", "soul-cores", true),
+    ("SoulCores", "ITEM", "soul-cores", true),
     ("Ritual", "ITEM", "omens", true),
-    ("Delirium", "ITEM", "distilled-emotions", true),
-    ("Breach", "ITEM", "breach-catalyst", true),
+    ("Delirium", "ITEM", "liquid-emotions", true),
+    ("Breach", "ITEM", "catalysts", true),
     ("Expedition", "ITEM", "expedition", true),
     ("UncutGems", "ITEM", "uncut-gems", true),
     ("LineageSupportGems", "GEM", "lineage-support-gems", true),
@@ -130,6 +130,8 @@ pub struct NinjaDb {
 
 #[derive(Deserialize)]
 struct Poe2Core {
+    #[serde(default)]
+    primary: Option<String>,
     #[serde(default)]
     rates: HashMap<String, f64>,
 }
@@ -272,8 +274,7 @@ impl NinjaDb {
                     core_rate = parsed
                         .as_ref()
                         .and_then(|p| p.core.as_ref())
-                        .and_then(|c| c.rates.get(rate_key).copied())
-                        .filter(|&r| r > 0.0);
+                        .and_then(|c| poe2_divine_rate(c, rate_key));
                 }
                 exchange_parsed.push(parsed);
                 stash_parsed.push(None);
@@ -283,15 +284,13 @@ impl NinjaDb {
                     core_rate = parsed
                         .as_ref()
                         .and_then(|p| p.core.as_ref())
-                        .and_then(|c| c.rates.get(rate_key).copied())
-                        .filter(|&r| r > 0.0);
+                        .and_then(|c| poe2_divine_rate(c, rate_key));
                 }
                 exchange_parsed.push(None);
                 stash_parsed.push(parsed);
             }
         }
 
-        let multiplier = core_rate.unwrap_or(1.0);
         let mut sections = Vec::new();
 
         for (i, &(_, ns, url, is_exchange)) in POE2_OVERVIEWS.iter().enumerate() {
@@ -299,6 +298,7 @@ impl NinjaDb {
                 let Some(Some(resp)) = exchange_parsed.get(i) else {
                     continue;
                 };
+                let multiplier = poe2_overview_multiplier(resp.core.as_ref(), rate_key, core_rate);
                 let by_id: HashMap<&str, &Poe2ExchangeItem> =
                     resp.items.iter().map(|it| (it.id.as_str(), it)).collect();
                 let mut out: Vec<DenseInfo> = resp
@@ -332,11 +332,15 @@ impl NinjaDb {
                 let Some(Some(resp)) = stash_parsed.get(i) else {
                     continue;
                 };
+                let multiplier = poe2_overview_multiplier(resp.core.as_ref(), rate_key, core_rate);
                 resp.lines
                     .iter()
                     .map(|l| DenseInfo {
                         name: l.name.clone(),
-                        variant: l.base_type.clone().filter(|b| !b.is_empty()),
+                        // Non-unique stash overviews (e.g. PrecursorTablets) are looked up with variant: None.
+                        variant: (ns == "UNIQUE")
+                            .then(|| l.base_type.clone().filter(|b| !b.is_empty()))
+                            .flatten(),
                         chaos: l.primary_value * multiplier,
                         graph: l.sparkline.as_ref().map(|s| s.data.clone()).unwrap_or_default(),
                         details_id: l.details_id.clone(),
@@ -382,6 +386,11 @@ impl NinjaDb {
             sections,
             fetched_at: std::time::Instant::now(),
         })
+    }
+
+    #[must_use]
+    pub const fn game(&self) -> Game {
+        self.game
     }
 
     #[must_use]
@@ -438,14 +447,24 @@ impl NinjaDb {
         None
     }
 
-    /// Every entry of the section that `find` takes this one from, with its url.
-    #[must_use]
-    pub fn section_prices(&self, ns: &str, name: &str, variant: Option<&str>) -> Option<Vec<Price>> {
-        let section = self.sections.iter().filter(|s| s.ns == ns).find(|s| {
+    fn find_section(&self, ns: &str, name: &str, variant: Option<&str>) -> Option<&Section> {
+        self.sections.iter().filter(|s| s.ns == ns).find(|s| {
             s.lines
                 .iter()
                 .any(|l| l.name == name && l.variant.as_deref() == variant)
-        })?;
+        })
+    }
+
+    /// The poe.ninja category URL segment of the section containing this item.
+    #[must_use]
+    pub fn section_url(&self, ns: &str, name: &str, variant: Option<&str>) -> Option<&str> {
+        self.find_section(ns, name, variant).map(|s| s.url)
+    }
+
+    /// Every entry of the section that `find` takes this one from, with its url.
+    #[must_use]
+    pub fn section_prices(&self, ns: &str, name: &str, variant: Option<&str>) -> Option<Vec<Price>> {
+        let section = self.find_section(ns, name, variant)?;
         Some(
             section
                 .lines
@@ -483,15 +502,46 @@ impl NinjaDb {
     }
 }
 
+fn poe2_divine_rate(core: &Poe2Core, rate_key: &str) -> Option<f64> {
+    match core.primary.as_deref() {
+        None | Some("divine") => core.rates.get(rate_key).copied().filter(|&r| r > 0.0),
+        Some(p) if p == rate_key => core.rates.get("divine").copied().filter(|&d| d > 0.0).map(|d| 1.0 / d),
+        Some(_) => {
+            let to_core = core.rates.get(rate_key).copied().filter(|&r| r > 0.0)?;
+            let to_div = core.rates.get("divine").copied().filter(|&d| d > 0.0)?;
+            Some(to_core / to_div)
+        }
+    }
+}
+
+fn poe2_overview_multiplier(core: Option<&Poe2Core>, rate_key: &str, league_core_rate: Option<f64>) -> f64 {
+    if let Some(c) = core {
+        if c.primary.as_deref() == Some(rate_key) {
+            return 1.0;
+        }
+        if let Some(&r) = c.rates.get(rate_key) {
+            if r > 0.0 {
+                return r;
+            }
+        }
+    }
+    league_core_rate.unwrap_or(1.0)
+}
+
 fn poe2_league_to_url(league: &str) -> String {
-    match league {
+    let trimmed = league.trim();
+    match trimmed {
         "Standard" => "standard".into(),
         "Hardcore" => "hardcore".into(),
         _ => {
-            let lower = league.to_lowercase().replace(' ', "");
-            lower
-                .strip_prefix("hc")
-                .map_or_else(|| lower.clone(), |rest| format!("{rest}hc"))
+            let normalized = trimmed
+                .strip_prefix("Hardcore ")
+                .map_or_else(|| trimmed.to_string(), |rest| format!("HC {rest}"));
+            normalized
+                .split_whitespace()
+                .map(str::to_lowercase)
+                .collect::<Vec<_>>()
+                .join("-")
         }
     }
 }
@@ -632,7 +682,7 @@ pub fn delta_from_graph(graph: &[Option<f64>]) -> Option<Trend> {
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used, reason = "tests")]
+#[expect(clippy::unwrap_used, clippy::indexing_slicing, reason = "tests")]
 mod tests {
     use super::*;
 
@@ -696,6 +746,71 @@ mod tests {
         assert_eq!(league_to_url("Standard"), "standard");
         assert_eq!(league_to_url("Hardcore Covens"), "covenshc");
         assert_eq!(league_to_url("Covens"), "covens");
+        assert_eq!(poe2_league_to_url("Standard"), "standard");
+        assert_eq!(poe2_league_to_url("Hardcore"), "hardcore");
+        assert_eq!(poe2_league_to_url("Rise of the Abyssal"), "rise-of-the-abyssal");
+        assert_eq!(poe2_league_to_url("HC Rise of the Abyssal"), "hc-rise-of-the-abyssal");
+        assert_eq!(
+            poe2_league_to_url("Hardcore Rise of the Abyssal"),
+            "hc-rise-of-the-abyssal"
+        );
+        assert_eq!(poe2_league_to_url("SSF Rise of the Abyssal"), "ssf-rise-of-the-abyssal");
+        assert_eq!(
+            poe2_league_to_url("HC SSF Rise of the Abyssal"),
+            "hc-ssf-rise-of-the-abyssal"
+        );
+    }
+
+    #[test]
+    fn poe2_section_url_stash_variants_and_core_rates() {
+        let cx = br#"{
+          "core": {"primary": "divine", "rates": {"exalted": 200.0, "chaos": 10.0}},
+          "items": [{"id": "ex", "name": "Exalted Orb", "detailsId": "exalted-orb"}],
+          "lines": [{"id": "ex", "primaryValue": 0.005}]
+        }"#;
+        let soul_cores = br#"{
+          "core": {"primary": "exalted", "rates": {"divine": 0.005, "chaos": 0.05}},
+          "items": [{"id": "sc", "name": "Atziri's Soul Core of Devotion", "detailsId": "atziris-soul-core-of-devotion"}],
+          "lines": [{"id": "sc", "primaryValue": 42.0}]
+        }"#;
+        let uniq_flasks = br#"{
+          "lines": [{"name": "Melting Maelstrom", "baseType": "Ultimate Mana Flask", "detailsId": "melting-maelstrom", "primaryValue": 2.0}]
+        }"#;
+        let tablets = br#"{
+          "lines": [{"name": "Breach Tablet", "baseType": "Breach Tablet", "detailsId": "breach-tablet", "primaryValue": 0.5}]
+        }"#;
+
+        let mut raw: Vec<Option<Vec<u8>>> = vec![None; POE2_OVERVIEWS.len()];
+        raw[0] = Some(cx.to_vec()); // Currency
+        raw[4] = Some(soul_cores.to_vec()); // SoulCores
+        raw[18] = Some(uniq_flasks.to_vec()); // UniqueFlasks (no `core` field)
+        raw[23] = Some(tablets.to_vec()); // PrecursorTablets (ns == "ITEM", no `core` field)
+
+        let db = NinjaDb::from_poe2_overviews("Rise of the Abyssal", None, &raw).unwrap();
+        assert_eq!(db.game(), Game::Poe2);
+        assert_eq!(
+            db.section_url("ITEM", "Atziri's Soul Core of Devotion", None),
+            Some("soul-cores")
+        );
+        // Primary already in exalted -> no double multiplication.
+        let sc = db.find("ITEM", "Atziri's Soul Core of Devotion", None).unwrap();
+        assert!((sc.info.chaos - 42.0).abs() < 1e-6);
+
+        // Stash-only overview without `core` converts using league core_rate (200.0).
+        let flask = db
+            .find("UNIQUE", "Melting Maelstrom", Some("Ultimate Mana Flask"))
+            .unwrap();
+        assert!((flask.info.chaos - 400.0).abs() < 1e-6);
+        assert_eq!(
+            db.section_url("UNIQUE", "Melting Maelstrom", Some("Ultimate Mana Flask")),
+            Some("unique-flasks")
+        );
+
+        // PrecursorTablets stores variant: None despite baseType in JSON.
+        let tablet = db.find("ITEM", "Breach Tablet", None).unwrap();
+        assert!((tablet.info.chaos - 100.0).abs() < 1e-6);
+        assert!(db.find("ITEM", "Breach Tablet", Some("Breach Tablet")).is_none());
+        assert_eq!(db.section_url("ITEM", "Breach Tablet", None), Some("precursor-tablets"));
     }
 
     #[test]

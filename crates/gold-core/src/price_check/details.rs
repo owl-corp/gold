@@ -3,6 +3,7 @@ use super::floor_to_bracket;
 use crate::parser::item::{ItemRarity, ParsedItem};
 use crate::parser::meta::{is, is_armour, is_gem, is_jewellery, is_weapon, known, ItemCategory};
 use crate::parser::modifiers::ModifierType;
+use crate::Game;
 
 pub const SPECIAL_SUPPORT_GEM: [&str; 3] = ["Empower Support", "Enlighten Support", "Enhance Support"];
 
@@ -26,9 +27,16 @@ pub fn is_valuable_basetype(item: &ParsedItem) -> bool {
     known(&item.category).is_some_and(|c| is_jewellery(c) || is_armour(c) || is_weapon(c) || c == ItemCategory::Quiver)
 }
 
+#[must_use]
 pub fn get_details_id(item: &ParsedItem) -> Option<DetailsId> {
-    if known(&item.category).is_some_and(is_gem) {
-        if item.gem.level.is_none() && item.quality.is_none() {
+    get_details_id_for(item, Game::Poe1)
+}
+
+#[must_use]
+pub fn get_details_id_for(item: &ParsedItem, game: Game) -> Option<DetailsId> {
+    if known(&item.category).is_some_and(|c| is_gem(c) || (game == Game::Poe2 && c == ItemCategory::UncutGem)) {
+        // PoE 2 gem overviews (UncutGems, LineageSupportGems) are exchange items with no variant.
+        if game == Game::Poe2 || (item.gem.level.is_none() && item.quality.is_none()) {
             return Some(DetailsId {
                 ns: item.info.namespace.clone(),
                 name: item.info.ref_name.clone(),
@@ -37,7 +45,7 @@ pub fn get_details_id(item: &ParsedItem) -> Option<DetailsId> {
         }
         return Some(for_skill_gem(item));
     }
-    if is(&item.category, ItemCategory::Map) {
+    if game == Game::Poe1 && is(&item.category, ItemCategory::Map) {
         let tier = if item.rarity == Some(ItemRarity::Unique) {
             0
         } else {
@@ -57,12 +65,12 @@ pub fn get_details_id(item: &ParsedItem) -> Option<DetailsId> {
         });
     }
     if item.rarity == Some(ItemRarity::Unique) {
-        return for_unique_item(item);
+        return for_unique_item(item, game);
     }
     if is_valuable_basetype(item) {
         return for_basetype(item);
     }
-    if item.info.ref_name == "Filled Coffin" {
+    if game == Game::Poe1 && item.info.ref_name == "Filled Coffin" {
         let stat = item.stats_by_type.first()?;
         let value = stat
             .sources
@@ -146,8 +154,16 @@ fn for_basetype(item: &ParsedItem) -> Option<DetailsId> {
     })
 }
 
-fn for_unique_item(item: &ParsedItem) -> Option<DetailsId> {
+fn for_unique_item(item: &ParsedItem, game: Game) -> Option<DetailsId> {
     let base = item.unique_base.as_ref()?;
+    if game == Game::Poe2 {
+        // PoE 2 stash overviews key every unique category (including flasks and relics) by baseType.
+        return Some(DetailsId {
+            ns: item.info.namespace.clone(),
+            name: item.info.ref_name.clone(),
+            variant: Some(base.ref_name.clone()),
+        });
+    }
     let kind = if is(&item.category, ItemCategory::Flask) {
         None
     } else if is(&item.category, ItemCategory::SanctumRelic) {
@@ -344,5 +360,64 @@ mod tests {
         let unique =
             id("Item Class: Belts\nRarity: Unique\nHeadhunter\nLeather Belt\n--------\nItem Level: 84\n").unwrap();
         assert_eq!(unique.variant.as_deref(), Some("Leather Belt"));
+    }
+
+    #[test]
+    fn poe2_gems_flasks_and_relics() {
+        let poe2 = GameData::load_for(
+            Game::Poe2,
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
+            None,
+        )
+        .unwrap();
+
+        let gem = parse_clipboard(
+            &poe2,
+            "Item Class: Support Gems\nRarity: Gem\nAhn's Citadel\n--------\nLevel: 20\nQuality: +20%\n--------\nCorrupted\n",
+        )
+        .unwrap();
+        let gem_id = get_details_id_for(&gem, Game::Poe2).unwrap();
+        assert_eq!(
+            (gem_id.ns.as_str(), gem_id.name.as_str(), gem_id.variant),
+            ("GEM", "Ahn's Citadel", None)
+        );
+
+        let uncut = parse_clipboard(
+            &poe2,
+            "Item Class: Uncut Skill Gems\nRarity: Currency\nUncut Skill Gem (Level 20)\n--------\nLevel: 20\n",
+        )
+        .unwrap();
+        let uncut_id = get_details_id_for(&uncut, Game::Poe2).unwrap();
+        assert_eq!(uncut_id.variant, None);
+
+        let flask = parse_clipboard(
+            &poe2,
+            "Item Class: Mana Flasks\nRarity: Unique\nMelting Maelstrom\nUltimate Mana Flask\n--------\nItem Level: 82\n",
+        )
+        .unwrap();
+        let flask_id = get_details_id_for(&flask, Game::Poe2).unwrap();
+        assert_eq!(
+            (
+                flask_id.ns.as_str(),
+                flask_id.name.as_str(),
+                flask_id.variant.as_deref()
+            ),
+            ("UNIQUE", "Melting Maelstrom", Some("Ultimate Mana Flask"))
+        );
+
+        let relic = parse_clipboard(
+            &poe2,
+            "Item Class: Relics\nRarity: Unique\nThe Last Flame\nIncense Relic\n--------\nItem Level: 80\n",
+        )
+        .unwrap();
+        let relic_id = get_details_id_for(&relic, Game::Poe2).unwrap();
+        assert_eq!(
+            (
+                relic_id.ns.as_str(),
+                relic_id.name.as_str(),
+                relic_id.variant.as_deref()
+            ),
+            ("UNIQUE", "The Last Flame", Some("Incense Relic"))
+        );
     }
 }

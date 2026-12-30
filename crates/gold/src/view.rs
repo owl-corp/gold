@@ -3,11 +3,12 @@
 use crate::session::{Row, SearchState, Session};
 use crate::ui::TradeKey;
 use gold_core::parser::item::{ItemRarity, ParsedItem};
-use gold_core::price_check::details::{get_details_id, is_valuable_basetype, DetailsId};
+use gold_core::price_check::details::{get_details_id_for, is_valuable_basetype, DetailsId};
 use gold_core::price_check::filters::util::round_roll;
 use gold_core::price_check::filters::FilterTag;
 use gold_core::price_check::ninja::{auto_currency, delta_from_graph, display_rounding, Currency, NinjaDb};
 use gold_core::price_check::related;
+use gold_core::Game;
 use serde::Serialize;
 
 #[derive(Clone, Debug, Serialize)]
@@ -392,27 +393,86 @@ fn fmt_price(db: &NinjaDb, rate: Option<f64>, core: f64, is_divine: bool) -> (St
     }
 }
 
-/// Name prefixes and a suffix of the items ranked together with this one.
-fn same_set(id: &DetailsId) -> Option<(Vec<String>, &'static str)> {
-    if id.ns != "ITEM" {
+#[derive(Debug, PartialEq, Eq)]
+enum SetKey<'a> {
+    DeliriumOrb,
+    Catalyst(bool),
+    Essence(&'a str),
+    Liquid(bool),
+    Rune(&'static str),
+    UncutGem(&'static str),
+    Idol(bool),
+}
+
+fn poe2_set_key(name: &str) -> Option<SetKey<'static>> {
+    if name.starts_with("Lesser Essence of ") {
+        Some(SetKey::Essence("Lesser"))
+    } else if name.starts_with("Greater Essence of ") {
+        Some(SetKey::Essence("Greater"))
+    } else if name.starts_with("Perfect Essence of ") {
+        Some(SetKey::Essence("Perfect"))
+    } else if name.starts_with("Essence of ") {
+        Some(SetKey::Essence(""))
+    } else if name.ends_with(" Catalyst") {
+        Some(SetKey::Catalyst(name.starts_with("Refined ")))
+    } else if name.contains("Liquid ") {
+        Some(SetKey::Liquid(name.starts_with("Ancient ")))
+    } else if name.starts_with("Ancient Rune of ") {
+        Some(SetKey::Rune("Ancient of"))
+    } else if name.starts_with("Warding Rune of ") {
+        Some(SetKey::Rune("Warding of"))
+    } else if name.starts_with("Greater Rune of ") {
+        Some(SetKey::Rune("Greater of"))
+    } else if name.starts_with("Rune of ") {
+        Some(SetKey::Rune("of"))
+    } else if name.ends_with(" Rune") {
+        let tier = if name.starts_with("Lesser ") {
+            "Lesser"
+        } else if name.starts_with("Greater ") {
+            "Greater"
+        } else if name.starts_with("Perfect ") {
+            "Perfect"
+        } else {
+            ""
+        };
+        Some(SetKey::Rune(tier))
+    } else if name.starts_with("Uncut Skill Gem") {
+        Some(SetKey::UncutGem("Skill"))
+    } else if name.starts_with("Uncut Spirit Gem") {
+        Some(SetKey::UncutGem("Spirit"))
+    } else if name.starts_with("Uncut Support Gem") {
+        Some(SetKey::UncutGem("Support"))
+    } else if name.starts_with("Idol of ") {
+        Some(SetKey::Idol(true))
+    } else if name.ends_with(" Idol") {
+        Some(SetKey::Idol(false))
+    } else {
+        None
+    }
+}
+
+/// Family key for items ranked together with peers in their poe.ninja section.
+fn set_key<'a>(game: Game, ns: &str, name: &'a str) -> Option<SetKey<'a>> {
+    if ns != "ITEM" {
         return None;
     }
-    for suffix in [" Delirium Orb", " Catalyst"] {
-        if id.name.ends_with(suffix) {
-            return Some((vec![String::new()], suffix));
+    match game {
+        Game::Poe1 => {
+            if name.ends_with(" Delirium Orb") {
+                return Some(SetKey::DeliriumOrb);
+            }
+            if name.ends_with(" Catalyst") {
+                return Some(SetKey::Catalyst(false));
+            }
+            // Tierless essences (Delirium, Horror, Hysteria, Insanity) are as dear as Deafening.
+            match name.split_once(" Essence of ") {
+                Some((tier, _)) => Some(SetKey::Essence(tier)),
+                None if name.starts_with("Essence of ") => Some(SetKey::Essence("Deafening")),
+                None => None,
+            }
         }
+        Game::Poe2 => poe2_set_key(name),
     }
-    // the tierless essences (Delirium, Horror, Hysteria, Insanity) are as dear as Deafening
-    let tier = match id.name.split_once(" Essence of ") {
-        Some((tier, _)) => tier,
-        None if id.name.starts_with("Essence of ") => "Deafening",
-        None => return None,
-    };
-    let mut prefixes = vec![format!("{tier} Essence of ")];
-    if tier == "Deafening" {
-        prefixes.push("Essence of ".to_string());
-    }
-    Some((prefixes, ""))
 }
 
 /// Related items, or else all of a small category, not only this item.
@@ -422,6 +482,7 @@ fn price_groups(
     found: &gold_core::price_check::ninja::Price,
     rate: Option<f64>,
 ) -> Option<Vec<PriceGroup>> {
+    let game = db.game();
     let fmt = |chaos: f64, is_divine: bool| fmt_price(db, rate, chaos, is_divine);
     let row = |name: String, p: Option<(f64, String)>, current: bool| match p {
         Some((chaos, url)) => {
@@ -444,12 +505,11 @@ fn price_groups(
             current,
         },
     };
-    // an essence is ranked against every essence of its tier, a Delirium Orb or Catalyst against all of its kind
-    if let Some((prefixes, suffix)) = same_set(id) {
+    if let Some(key) = set_key(game, &id.ns, &id.name) {
         if let Some(all) = db.section_prices(&id.ns, &id.name, id.variant.as_deref()) {
             let mut rows: Vec<PriceRow> = all
                 .iter()
-                .filter(|p| prefixes.iter().any(|x| p.info.name.starts_with(x)) && p.info.name.ends_with(suffix))
+                .filter(|p| set_key(game, &id.ns, &p.info.name).as_ref() == Some(&key))
                 .map(|p| {
                     let current = p.info.name == found.info.name && p.info.variant == found.info.variant;
                     row(p.info.name.clone(), Some((p.info.chaos, p.url.clone())), current)
@@ -461,7 +521,7 @@ fn price_groups(
             }
         }
     }
-    let curated = related::find_group(&id.ns, &id.name, id.variant.as_deref()).map(|g| {
+    let curated = related::find_group_for(game, &id.ns, &id.name, id.variant.as_deref()).map(|g| {
         let rows = |ids: &[String], heading: &'static str| {
             let keys: Vec<_> = ids.iter().filter_map(|i| related::parse_key(i)).collect();
             let mut rows: Vec<PriceRow> = keys
@@ -489,10 +549,16 @@ fn price_groups(
             .flatten()
             .collect::<Vec<_>>()
     });
-    let is_omen = id.ns == "ITEM" && id.name.starts_with("Omen of ");
+    let show_full_section = match game {
+        Game::Poe1 => id.ns == "ITEM" && id.name.starts_with("Omen of "),
+        Game::Poe2 => matches!(
+            db.section_url(&id.ns, &id.name, id.variant.as_deref()),
+            Some("omens" | "abyssal-bones" | "soul-cores")
+        ),
+    };
     curated.filter(|g| !g.is_empty()).or_else(|| {
         let all = db.section_prices(&id.ns, &id.name, id.variant.as_deref())?;
-        (all.len() > 1 && (all.len() <= SMALL_CATEGORY || is_omen)).then(|| {
+        (all.len() > 1 && (all.len() <= SMALL_CATEGORY || show_full_section)).then(|| {
             let mut rows: Vec<PriceRow> = all
                 .iter()
                 .map(|p| {
@@ -559,7 +625,7 @@ fn ninja_price(item: &ParsedItem, db: &NinjaDb) -> Price {
         // Equipment is priced by its mods on the trade site, not by poe.ninja.
         return Price::status("Priced by its mods on the trade site");
     }
-    let Some(id) = get_details_id(item) else {
+    let Some(id) = get_details_id_for(item, db.game()) else {
         return Price::status("No price data for this item");
     };
     let Some(found) = db.find(&id.ns, &id.name, id.variant.as_deref()) else {
@@ -575,7 +641,7 @@ fn ninja_price(item: &ParsedItem, db: &NinjaDb) -> Price {
         url: Some(found.url.clone()),
         ..Price::default()
     };
-    if id.ns == "ITEM" && id.name.ends_with(" Thread") {
+    if db.game() == Game::Poe1 && id.ns == "ITEM" && id.name.ends_with(" Thread") {
         if let Some(avg) = db.average_chaos_by_suffix("ITEM", " Thread") {
             let v = auto_currency(avg, rate);
             let (n, u) = match v.currency {
@@ -833,5 +899,274 @@ mod tests {
             .unwrap();
         assert_eq!(toggle["text"], "normal only");
         assert_eq!(toggle["on"], true);
+    }
+
+    /// Builds a minimal `PoE` 2 `NinjaDb` from `(POE2_OVERVIEWS index, json)` pairs.
+    fn poe2_db(core_currency: Option<&str>, entries: &[(usize, Vec<u8>)]) -> NinjaDb {
+        let mut raw: Vec<Option<Vec<u8>>> = vec![None; 24];
+        for (idx, bytes) in entries {
+            raw[*idx] = Some(bytes.clone());
+        }
+        NinjaDb::from_poe2_overviews("Rise of the Abyssal", core_currency, &raw).unwrap()
+    }
+
+    fn exchange_json(exalted_rate: f64, chaos_rate: f64, items: &[(&str, f64)]) -> Vec<u8> {
+        let defs: Vec<_> = items
+            .iter()
+            .enumerate()
+            .map(|(i, (name, _))| serde_json::json!({ "id": format!("i{i}"), "name": name }))
+            .collect();
+        let lines: Vec<_> = items
+            .iter()
+            .enumerate()
+            .map(|(i, (_, val))| serde_json::json!({ "id": format!("i{i}"), "primaryValue": val }))
+            .collect();
+        serde_json::to_vec(&serde_json::json!({
+            "core": { "rates": { "exalted": exalted_rate, "chaos": chaos_rate } },
+            "items": defs,
+            "lines": lines,
+        }))
+        .unwrap()
+    }
+
+    fn stash_json(items: &[(&str, &str, f64)]) -> Vec<u8> {
+        let lines: Vec<_> = items
+            .iter()
+            .map(|(name, base, val)| serde_json::json!({ "name": name, "baseType": base, "primaryValue": val }))
+            .collect();
+        serde_json::to_vec(&serde_json::json!({ "lines": lines })).unwrap()
+    }
+
+    #[test]
+    fn poe2_fmt_price_formats_ex_per_ex_div_and_divine_orb() {
+        let currency = exchange_json(100.0, 50.0, &[("Exalted Orb", 0.01)]);
+        let db = poe2_db(None, &[(0, currency.clone())]);
+        let rate = db.divine_rate();
+        assert_eq!(rate, Some(100.0));
+
+        assert_eq!(fmt_price(&db, rate, 25.0, false), ("25".into(), "ex"));
+        assert_eq!(fmt_price(&db, rate, 0.05, false), ("20".into(), "per ex"));
+        assert_eq!(
+            fmt_price(&db, rate, 250.0, false),
+            ("2\u{200a}.\u{200a}5".into(), "div")
+        );
+        assert_eq!(fmt_price(&db, rate, 100.0, true), ("100".into(), "ex"));
+
+        let chaos_db = poe2_db(Some("chaos"), &[(0, currency)]);
+        let chaos_rate = chaos_db.divine_rate();
+        assert_eq!(fmt_price(&chaos_db, chaos_rate, 12.0, false), ("12".into(), "c"));
+        assert_eq!(fmt_price(&chaos_db, chaos_rate, 0.05, false), ("20".into(), "per c"));
+    }
+
+    #[test]
+    fn poe2_set_key_partitions_all_families() {
+        let key = |name| set_key(Game::Poe2, "ITEM", name);
+
+        // Essences: 4 disjoint tiers; normal + corrupted share bare "Essence of ".
+        assert_eq!(key("Lesser Essence of the Body"), key("Lesser Essence of Battle"));
+        assert_eq!(key("Essence of the Body"), key("Essence of Delirium"));
+        assert_eq!(key("Greater Essence of the Body"), key("Greater Essence of Battle"));
+        assert_eq!(key("Perfect Essence of the Body"), key("Perfect Essence of Battle"));
+        assert_ne!(key("Lesser Essence of the Body"), key("Essence of the Body"));
+        assert_ne!(key("Essence of the Body"), key("Greater Essence of the Body"));
+        assert_ne!(key("Greater Essence of the Body"), key("Perfect Essence of the Body"));
+        assert_eq!(key("Bloodbound Essence"), None);
+
+        // Catalysts: Refined vs base.
+        assert_eq!(key("Refined Adaptive Catalyst"), key("Refined Esh's Catalyst"));
+        assert_eq!(key("Adaptive Catalyst"), key("Esh's Catalyst"));
+        assert_ne!(key("Refined Adaptive Catalyst"), key("Adaptive Catalyst"));
+
+        // Delirium (Liquid Emotions): Ancient vs non-Ancient.
+        assert_eq!(key("Ancient Diluted Liquid Ire"), key("Ancient Liquid Paranoia"));
+        assert_eq!(
+            key("Ancient Potent Liquid Guilt"),
+            key("Ancient Concentrated Liquid Fear")
+        );
+        assert_eq!(key("Diluted Liquid Ire"), key("Liquid Paranoia"));
+        assert_eq!(key("Potent Liquid Guilt"), key("Concentrated Liquid Fear"));
+        assert_ne!(key("Ancient Liquid Paranoia"), key("Liquid Paranoia"));
+
+        // Runes: 8 disjoint families; boss-named runes return None.
+        let rune_samples = [
+            ("Lesser Iron Rune", "Lesser Desert Rune"),
+            ("Iron Rune", "Desert Rune"),
+            ("Greater Iron Rune", "Greater Desert Rune"),
+            ("Perfect Iron Rune", "Perfect Desert Rune"),
+            ("Ancient Rune of Alacrity", "Ancient Rune of Leadership"),
+            ("Warding Rune of Alacrity", "Warding Rune of Leadership"),
+            ("Greater Rune of Alacrity", "Greater Rune of Nobility"),
+            ("Rune of Alacrity", "Rune of Leadership"),
+        ];
+        for (i, (a, b)) in rune_samples.iter().enumerate() {
+            assert!(key(a).is_some(), "{a} should have a set key");
+            assert_eq!(key(a), key(b), "{a} and {b} should share a set key");
+            for (j, (other, _)) in rune_samples.iter().enumerate() {
+                if i != j {
+                    assert_ne!(key(a), key(other), "{a} and {other} must not collide");
+                }
+            }
+        }
+        assert_eq!(key("Farrul's Rune of the Hunt"), None);
+
+        // Uncut Gems: Skill, Spirit, Support.
+        assert_eq!(key("Uncut Skill Gem"), key("Uncut Skill Gem (Level 20)"));
+        assert_eq!(key("Uncut Spirit Gem"), key("Uncut Spirit Gem (Level 19)"));
+        assert_eq!(key("Uncut Support Gem"), key("Uncut Support Gem (Level 5)"));
+        assert_ne!(key("Uncut Skill Gem (Level 20)"), key("Uncut Spirit Gem (Level 20)"));
+        assert_ne!(key("Uncut Spirit Gem (Level 20)"), key("Uncut Support Gem (Level 5)"));
+
+        // Idols: "Idol of " vs "... Idol".
+        assert_eq!(key("Idol of Alira"), key("Idol of Estazunti"));
+        assert_eq!(key("Bat Idol"), key("Bear Idol"));
+        assert_ne!(key("Idol of Alira"), key("Bat Idol"));
+
+        // Non-ITEM namespace is never grouped by set_key.
+        assert_eq!(set_key(Game::Poe2, "UNIQUE", "Iron Rune"), None);
+    }
+
+    #[test]
+    fn poe1_set_key_regression() {
+        let key = |name| set_key(Game::Poe1, "ITEM", name);
+        assert_eq!(key("Deafening Essence of Greed"), key("Essence of Delirium"));
+        assert_ne!(key("Screaming Essence of Greed"), key("Essence of Delirium"));
+        assert_eq!(key("Fine Delirium Orb"), key("Skittering Delirium Orb"));
+        assert_eq!(key("Turbulent Catalyst"), key("Refined Turbulent Catalyst"));
+        assert_eq!(key("Chaos Orb"), None);
+    }
+
+    #[test]
+    fn poe2_price_groups_no_poe1_leakage_and_same_set_tiers() {
+        let currency = exchange_json(100.0, 50.0, &[("Exalted Orb", 0.01)]);
+        let essences = exchange_json(
+            100.0,
+            50.0,
+            &[
+                ("Lesser Essence of the Body", 0.02),
+                ("Essence of the Body", 0.1),
+                ("Essence of Delirium", 0.8),
+                ("Greater Essence of the Body", 0.5),
+            ],
+        );
+        // 12 uniques so SMALL_CATEGORY fallback doesn't mask a related-group check.
+        let uniques = stash_json(&[
+            ("Headhunter", "Leather Belt", 50.0),
+            ("Unique 2", "Leather Belt", 1.0),
+            ("Unique 3", "Leather Belt", 1.0),
+            ("Unique 4", "Leather Belt", 1.0),
+            ("Unique 5", "Leather Belt", 1.0),
+            ("Unique 6", "Leather Belt", 1.0),
+            ("Unique 7", "Leather Belt", 1.0),
+            ("Unique 8", "Leather Belt", 1.0),
+            ("Unique 9", "Leather Belt", 1.0),
+            ("Unique 10", "Leather Belt", 1.0),
+            ("Unique 11", "Leather Belt", 1.0),
+            ("Unique 12", "Leather Belt", 1.0),
+        ]);
+        let db = poe2_db(None, &[(0, currency), (2, essences), (17, uniques)]);
+
+        // Headhunter exists in PoE 1 item_drop.json but must not leak into PoE 2.
+        let hh_id = DetailsId {
+            ns: "UNIQUE".into(),
+            name: "Headhunter".into(),
+            variant: Some("Leather Belt".into()),
+        };
+        let hh_found = db.find("UNIQUE", "Headhunter", Some("Leather Belt")).unwrap();
+        assert!(price_groups(&db, &hh_id, &hh_found, db.divine_rate()).is_none());
+
+        // Essence of the Body groups with Essence of Delirium, excluding Lesser/Greater.
+        let ess_id = DetailsId {
+            ns: "ITEM".into(),
+            name: "Essence of the Body".into(),
+            variant: None,
+        };
+        let ess_found = db.find("ITEM", "Essence of the Body", None).unwrap();
+        let groups = price_groups(&db, &ess_id, &ess_found, db.divine_rate()).unwrap();
+        assert_eq!(groups.len(), 1);
+        let names: Vec<_> = groups[0].rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["Essence of Delirium", "Essence of the Body"]);
+        assert!(groups[0].rows[1].current);
+    }
+
+    #[test]
+    fn poe2_price_groups_section_fallbacks_for_curated_categories() {
+        let make_many = |prefix: &str| {
+            let items: Vec<(String, f64)> = (1..=12)
+                .map(|i| (format!("{prefix} {i}"), f64::from(i) * 0.1))
+                .collect();
+            let refs: Vec<(&str, f64)> = items.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+            exchange_json(100.0, 50.0, &refs)
+        };
+        let db = poe2_db(
+            None,
+            &[
+                (0, make_many("Orb")),
+                (4, make_many("Soul Core")),
+                (5, make_many("Omen")),
+                (11, make_many("Preserved Bone")),
+            ],
+        );
+
+        // Curated PoE 2 sections (> SMALL_CATEGORY) still show the full section.
+        for name in ["Soul Core 1", "Omen 1", "Preserved Bone 1"] {
+            let id = DetailsId {
+                ns: "ITEM".into(),
+                name: name.into(),
+                variant: None,
+            };
+            let found = db.find("ITEM", name, None).unwrap();
+            let groups = price_groups(&db, &id, &found, db.divine_rate()).unwrap();
+            assert_eq!(groups[0].rows.len(), 12, "{name} should dump full section");
+        }
+
+        // Large non-curated section (Currency with 12+ items) does not dump the full section.
+        let orb_id = DetailsId {
+            ns: "ITEM".into(),
+            name: "Orb 1".into(),
+            variant: None,
+        };
+        let orb_found = db.find("ITEM", "Orb 1", None).unwrap();
+        assert!(price_groups(&db, &orb_id, &orb_found, db.divine_rate()).is_none());
+    }
+
+    #[test]
+    fn poe2_price_groups_uses_poe2_related_groups() {
+        let fragments = exchange_json(
+            100.0,
+            50.0,
+            &[
+                ("Ancient Crisis Fragment", 1.5),
+                ("Faded Crisis Fragment", 2.0),
+                ("Weathered Crisis Fragment", 0.5),
+            ],
+        );
+        let armours = stash_json(&[("Morior Invictus", "Grand Regalia", 12.0)]);
+        let db = poe2_db(None, &[(1, fragments), (16, armours)]);
+
+        let id = DetailsId {
+            ns: "ITEM".into(),
+            name: "Ancient Crisis Fragment".into(),
+            variant: None,
+        };
+        let found = db.find("ITEM", "Ancient Crisis Fragment", None).unwrap();
+        let groups = price_groups(&db, &id, &found, db.divine_rate()).unwrap();
+
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].heading, Some("Related"));
+        let related_names: Vec<_> = groups[0].rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(
+            related_names,
+            [
+                "Faded Crisis Fragment",
+                "Ancient Crisis Fragment",
+                "Weathered Crisis Fragment"
+            ]
+        );
+        assert!(groups[0].rows[1].current);
+
+        assert_eq!(groups[1].heading, Some("Drops / used for"));
+        assert_eq!(groups[1].rows[0].name, "Morior Invictus");
+        assert_eq!(groups[1].rows[0].amount.as_deref(), Some("12"));
+        assert_eq!(groups[1].rows[0].unit, Some("div"));
     }
 }
