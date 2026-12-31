@@ -307,16 +307,18 @@ fn parse_name_plate(d: &GameData, section: &[&str]) -> Result<(ParsedItem, Scrat
     let cs = &d.cs;
     let mut lines = section.iter().copied();
 
-    let line = lines.next();
-    if !line.is_some_and(|l| l.starts_with(cs.ITEM_CLASS.as_str())) {
-        return Err(ParseError::parse("not an item"));
+    let mut line = lines.next();
+    let has_item_class = line.is_some_and(|l| l.starts_with(cs.ITEM_CLASS.as_str()));
+    if has_item_class {
+        line = lines.next();
     }
 
-    let mut line = lines.next();
     let mut rarity_text: Option<&str> = None;
     if let Some(rest) = line.and_then(|l| after(l, &cs.RARITY)) {
         rarity_text = Some(rest);
         line = lines.next();
+    } else if !has_item_class {
+        return Err(ParseError::parse("not an item"));
     }
 
     let name = match line {

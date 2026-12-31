@@ -57,7 +57,7 @@ impl std::fmt::Display for Busy {
 impl std::error::Error for Busy {}
 
 fn is_item(text: &str) -> bool {
-    text.starts_with("Item Class: ")
+    text.starts_with("Item Class: ") || text.starts_with("Rarity: ")
 }
 
 pub async fn read_text() -> Option<String> {

@@ -617,6 +617,53 @@ Legacy of Ruby
 }
 
 #[test]
+fn poe2_meta_gem_without_item_class_parses_and_builds_request() {
+    let data = poe2_data();
+    let text = "\
+Rarity: Gem
+Animus Splinters
+--------
+Meta
+Level: 20 (Max)
+Cost: 0 Ward
+Cooldown Time: 8.00s
+--------
+Requires: Level 90
+--------
+Sockets: G G 
+--------
+Expend a large amount of Runic Ward to instantly create a short-lived copy of yourself that uses a Socketed Skill once, then vanishes. This Skill's cost is equal to the total cost of Socketed Skills. The copy cannot perform Channelled, Remote, Cooldown or Conditional Skills, or summon Minions.
+--------
+This Skill's base cost is equal to 153% of the base
+costs of Socketed Skills
+Gains 100% of Life and Mana Cost as Extra Runic Ward Cost
+--------
+Support
+--------
+--------
+Place one or more Skill Gems into this Meta Gem's sockets in the Skills Panel. The socketed Skills will be incorporated into the Meta Gem's effect.
+";
+    let item = parse_clipboard(&data, text).unwrap();
+    assert_eq!(item.info.ref_name, "Animus Splinters");
+    assert_eq!(item.gem.level, Some(20));
+    assert_eq!(item.sockets.as_ref().and_then(|s| s.gem), Some(2));
+    assert!(item.unknown_modifiers.is_empty(), "{:?}", item.unknown_modifiers);
+
+    let presets = create_presets(&data, &item, &opts()).unwrap();
+    let active = presets.presets.iter().find(|p| p.id == presets.active).unwrap();
+    let req = serde_json::to_value(create_trade_request(&data, &active.filters, &active.stats).unwrap()).unwrap();
+    assert_eq!(req["query"]["type"], "Animus Splinters");
+    assert_eq!(
+        req["query"]["filters"]["misc_filters"]["filters"]["gem_level"]["min"],
+        20.0
+    );
+    assert_eq!(
+        req["query"]["filters"]["misc_filters"]["filters"]["corrupted"]["option"],
+        "false"
+    );
+}
+
+#[test]
 fn poe2_items_ndjson_has_no_unnamed_or_broken_uniques() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/poe2/en/items.ndjson");
     let content = std::fs::read_to_string(&path).unwrap();
