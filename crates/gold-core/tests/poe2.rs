@@ -664,6 +664,63 @@ Place one or more Skill Gems into this Meta Gem's sockets in the Skills Panel. T
 }
 
 #[test]
+fn poe2_five_socket_meta_gem_sends_gem_sockets_filter() {
+    let data = poe2_data();
+    let text = "\
+Rarity: Gem
+Cast on Elemental Ailment
+--------
+Buff, Persistent, Trigger, Lightning, Cold, Fire, Meta
+Level: 19
+Quality: +20% (augmented)
+Reservation: 100 Spirit
+--------
+Requires: Level 84, 147 Int
+--------
+Sockets: G G G G G 
+--------
+While active, gains Energy when you Freeze, Shock, or Ignite enemies, and triggers socketed spells on reaching maximum Energy.
+--------
+Gains 10 Energy per Power of enemies you Freeze with
+Hits from Skills
+Gains 1 Energy per Power of enemies you Ignite with Hits from Skills, modified by the percentage of the enemy's Ailment Threshold the Ignite will deal
+Gains 1 Energy per Power of enemies you Shock with
+Hits from Skills
+69% increased Energy gained
+Triggers all Socketed Spells and loses all Energy on reaching maximum Energy
+--------
+Support
+--------
+Has 10 maximum Energy per 0.1 seconds of base cast time of Socketed Spells
+--------
+Place one or more Skill Gems into this Meta Gem's sockets in the Skills Panel. The socketed Skills will be incorporated into the Meta Gem's effect.
+--------
+Corrupted
+";
+    let item = parse_clipboard(&data, text).unwrap();
+    assert_eq!(item.info.ref_name, "Cast on Elemental Ailment");
+    assert_eq!(item.gem.level, Some(19));
+    assert_eq!(item.quality, Some(20));
+    assert_eq!(item.sockets.as_ref().and_then(|s| s.gem), Some(5));
+    assert!(item.status.is_corrupted);
+    assert!(item.unknown_modifiers.is_empty(), "{:?}", item.unknown_modifiers);
+
+    let presets = create_presets(&data, &item, &opts()).unwrap();
+    let active = presets.presets.iter().find(|p| p.id == presets.active).unwrap();
+    let req = serde_json::to_value(create_trade_request(&data, &active.filters, &active.stats).unwrap()).unwrap();
+    assert_eq!(req["query"]["type"], "Cast on Elemental Ailment");
+    assert_eq!(req["query"]["filters"]["type_filters"]["filters"]["quality"]["min"], 20);
+    assert_eq!(
+        req["query"]["filters"]["misc_filters"]["filters"]["gem_level"]["min"],
+        19
+    );
+    assert_eq!(
+        req["query"]["filters"]["misc_filters"]["filters"]["gem_sockets"]["min"],
+        5
+    );
+}
+
+#[test]
 fn poe2_items_ndjson_has_no_unnamed_or_broken_uniques() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/poe2/en/items.ndjson");
     let content = std::fs::read_to_string(&path).unwrap();

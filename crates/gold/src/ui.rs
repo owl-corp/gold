@@ -64,6 +64,7 @@ pub enum TradeKey {
     Rarity,
     ItemLevel,
     Quality,
+    GemSockets,
     /// Search the whole item category (any boots) instead of this exact base (Fugitive Boots).
     AnyBase,
     /// The nth influence filter of the item.

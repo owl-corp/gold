@@ -298,6 +298,13 @@ fn trade_filters_view(s: &Session) -> Option<TradeFiltersView> {
             on: !q.disabled,
         });
     }
+    if let Some(s) = &f.gem_sockets {
+        toggles.push(TradeToggle {
+            key: TradeKey::GemSockets,
+            text: format!("sockets ≥ {}", s.value),
+            on: !s.disabled,
+        });
+    }
     for (i, inf) in f.influences.iter().flatten().enumerate() {
         toggles.push(TradeToggle {
             key: TradeKey::Influence(i),
@@ -899,6 +906,62 @@ mod tests {
             .unwrap();
         assert_eq!(toggle["text"], "normal only");
         assert_eq!(toggle["on"], true);
+    }
+
+    #[test]
+    fn poe2_gem_shows_gem_sockets_toggle() {
+        use gold_core::price_check::filters::presets::{create_presets, PresetOptions};
+        let data = GameData::load_for(
+            gold_core::Game::Poe2,
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
+            None,
+        )
+        .unwrap();
+        let opts = PresetOptions {
+            league: "Conquerors of Wraeclast".into(),
+            currency: None,
+            collapse_listings: "api",
+            activate_stock_filter: false,
+        };
+        for (sockets_line, label, on) in [
+            ("Sockets: G G \n", "sockets ≥ 2", false),
+            ("Sockets: G G G G G \n", "sockets ≥ 5", true),
+        ] {
+            let text = format!(
+                "Rarity: Gem\nCast on Elemental Ailment\n--------\nBuff, Persistent, Trigger, Lightning, Cold, Fire, Meta\n\
+                 Level: 19\nQuality: +20% (augmented)\n--------\n{sockets_line}"
+            );
+            let item = parse_clipboard(&data, &text).unwrap();
+            let presets = create_presets(&data, &item, &opts).unwrap().presets;
+            let v = serde_json::to_value(render(&Session {
+                epoch: 1,
+                game: gold_core::Game::Poe2,
+                item,
+                place: Placement {
+                    screen: "DP-1".into(),
+                    x: 0,
+                    y: 0,
+                },
+                presets,
+                active: 0,
+                ninja: None,
+                search: SearchState::Idle,
+                search_gen: 0,
+                note: None,
+                show_hidden: false,
+                fetching_more: false,
+                candidates: vec![],
+            }))
+            .unwrap();
+            let toggle = v["tradeFilters"]["toggles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["key"] == "gemSockets")
+                .unwrap();
+            assert_eq!(toggle["text"], label);
+            assert_eq!(toggle["on"], on);
+        }
     }
 
     /// Builds a minimal `PoE` 2 `NinjaDb` from `(POE2_OVERVIEWS index, json)` pairs.
