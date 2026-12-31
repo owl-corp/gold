@@ -1,5 +1,6 @@
 //! Turning stat text lines into stats.
-use super::meta::{is_armour, is_heist_equipment, is_weapon, Category};
+use super::item::ItemRarity;
+use super::meta::{is_armour, is_heist_equipment, is_weapon, Category, ItemCategory};
 use super::modifiers::ModifierType;
 use super::{ParseError, Result};
 use crate::client_strings::ClientStrings;
@@ -8,6 +9,25 @@ use regex::Regex;
 use serde::Serialize;
 use std::sync::Arc;
 use std::sync::LazyLock;
+
+/// Item metadata used by stat group resolvers (`select`, `filter`, `only-type`, `with-ref`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ItemContext<'a> {
+    pub category: Option<&'a Category>,
+    pub ref_name: Option<&'a str>,
+    pub rarity: Option<ItemRarity>,
+}
+
+impl<'a> ItemContext<'a> {
+    #[must_use]
+    pub const fn category(category: Option<&'a Category>) -> Self {
+        Self {
+            category,
+            ref_name: None,
+            rarity: None,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -243,14 +263,14 @@ pub fn try_parse_translation(
     data: &GameData,
     stat: &StatString,
     mod_type: ModifierType,
-    item_category: Option<&Category>,
+    item_ctx: ItemContext<'_>,
 ) -> Result<Option<ParsedStat>> {
     for mut combination in stat_placeholder_combinations(&stat.string) {
         let roll = match combination.values.as_slice() {
             [only] => Some(only.roll),
             _ => None,
         };
-        let found = find_and_resolve_translation(data, &combination.stat, mod_type, item_category, roll);
+        let found = find_and_resolve_translation(data, &combination.stat, mod_type, item_ctx, roll);
         let Some((found_stat, matcher)) = found else { continue };
         if !found_stat.trade.ids.contains_key(mod_type.as_str()) {
             continue;
@@ -353,12 +373,12 @@ fn find_and_resolve_translation(
     data: &GameData,
     match_str: &str,
     mod_type: ModifierType,
-    item_category: Option<&Category>,
+    item_ctx: ItemContext<'_>,
     roll: Option<f64>,
 ) -> Option<(Stat, StatMatcher)> {
     let stat = match data.stats.by_match_str_v2(match_str)? {
         StatOrGroup::Stat(s) => (**s).clone(),
-        StatOrGroup::Group(g) => resolve_translation(g, match_str, mod_type, item_category, roll)?,
+        StatOrGroup::Group(g) => resolve_translation(g, match_str, mod_type, item_ctx, roll)?,
     };
     let matcher = stat.matchers.iter().find(|m| matches_str(m, match_str))?.clone();
     Some((stat, matcher))
@@ -367,21 +387,38 @@ fn find_and_resolve_translation(
 fn resolve_direct_select(
     resolve: &StatGroupResolver,
     stats: &[Stat],
+    match_str: &str,
     mod_type: ModifierType,
-    item_category: Option<&Category>,
+    item_ctx: ItemContext<'_>,
 ) -> std::ops::ControlFlow<Option<Stat>> {
     use std::ops::ControlFlow::{Break, Continue};
     match resolve {
-        StatGroupResolver::Select { test } | StatGroupResolver::Filter { test } => {
+        StatGroupResolver::Select { test } => {
             let idx = test
                 .iter()
-                .position(|expected| {
-                    expected
-                        .as_deref()
-                        .is_some_and(|e| test_item_category(item_category, e))
-                })
+                .position(|expected| expected.as_deref().is_some_and(|e| test_item_context(item_ctx, e)))
                 .or_else(|| test.iter().position(std::option::Option::is_none));
             Break(idx.and_then(|i| stats.get(i).cloned()))
+        }
+        StatGroupResolver::Filter { test } => {
+            let has_match = test
+                .iter()
+                .any(|expected| expected.as_deref().is_some_and(|e| test_item_context(item_ctx, e)));
+            let found = stats
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| {
+                    test.get(*i)
+                        .and_then(Option::as_deref)
+                        .map_or(!has_match, |e| test_item_context(item_ctx, e))
+                })
+                .map(|(_, s)| s)
+                .find(|s| {
+                    s.trade.ids.contains_key(mod_type.as_str())
+                        && (match_str.is_empty() || s.matchers.iter().any(|m| matches_str(m, match_str)))
+                })
+                .cloned();
+            Break(found)
         }
         StatGroupResolver::OnlyType { test } => {
             let idx = test
@@ -389,19 +426,23 @@ fn resolve_direct_select(
                 .position(|expected| {
                     expected.as_ref().is_some_and(|map| {
                         map.get(mod_type.as_str())
-                            .is_some_and(|cat| test_item_category(item_category, cat))
+                            .is_some_and(|cat| test_item_context(item_ctx, cat))
                     })
                 })
                 .or_else(|| test.iter().position(std::option::Option::is_none));
             Break(idx.and_then(|i| stats.get(i).cloned()))
         }
-        StatGroupResolver::WithRef { .. } => Break(
-            stats
+        StatGroupResolver::WithRef { test } => {
+            let idx = test
                 .iter()
-                .find(|s| s.trade.ids.contains_key(mod_type.as_str()))
-                .or_else(|| stats.first())
-                .cloned(),
-        ),
+                .position(|expected| expected.as_deref().is_some_and(|e| item_ctx.ref_name == Some(e)));
+            Break(
+                idx.and_then(|i| stats.get(i))
+                    .or_else(|| stats.iter().find(|s| s.trade.ids.contains_key(mod_type.as_str())))
+                    .or_else(|| stats.first())
+                    .cloned(),
+            )
+        }
         _ => Continue(()),
     }
 }
@@ -411,12 +452,12 @@ pub fn resolve_translation(
     group: &StatGroup,
     match_str: &str,
     mod_type: ModifierType,
-    item_category: Option<&Category>,
+    item_ctx: ItemContext<'_>,
     roll: Option<f64>,
 ) -> Option<Stat> {
     let StatGroup { resolve, stats, .. } = group;
 
-    if let std::ops::ControlFlow::Break(found) = resolve_direct_select(resolve, stats, mod_type, item_category) {
+    if let std::ops::ControlFlow::Break(found) = resolve_direct_select(resolve, stats, match_str, mod_type, item_ctx) {
         return found;
     }
 
@@ -510,15 +551,22 @@ fn merge_trade_ids_into(dest: &mut Stat, source: &Stat, prefix: Option<&str>) {
     }
 }
 
-fn test_item_category(actual: Option<&Category>, expected: &str) -> bool {
-    let Some(actual) = actual else { return false };
+fn test_item_context(ctx: ItemContext<'_>, expected: &str) -> bool {
+    if ctx.ref_name == Some(expected) {
+        return true;
+    }
+    if expected == "Unique" && ctx.rarity == Some(ItemRarity::Unique) {
+        return true;
+    }
+    let Some(actual) = ctx.category else { return false };
     let known = actual.known();
     match expected {
         "WEAPON" => known.is_some_and(is_weapon),
         "ARMOUR" => known.is_some_and(is_armour),
         "HEIST_EQUIPMENT" => known.is_some_and(is_heist_equipment),
+        "Sanctum Relic" => matches!(known, Some(ItemCategory::SanctumRelic | ItemCategory::Relic)),
         other => match actual {
-            Category::Known(c) => c.as_str() == other,
+            Category::Known(c) => c.as_str() == other || ItemCategory::from_name(other) == Some(*c),
             Category::Other(o) => o == other,
         },
     }

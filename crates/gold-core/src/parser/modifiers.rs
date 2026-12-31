@@ -150,7 +150,7 @@ pub fn sum_stats_by_mod_type(mods: &[ParsedModifier]) -> Vec<StatCalculated> {
                 if mod_b.info.type_ != mod_a.info.type_ {
                     continue;
                 }
-                if let Some(target) = mod_b.stats.iter().find(|s| s.stat.ref_ == stat_a.stat.ref_) {
+                for target in mod_b.stats.iter().filter(|s| s.stat.ref_ == stat_a.stat.ref_) {
                     let scaled = apply_incr(&mod_b.info, target);
                     let roll = scaled.as_ref().unwrap_or(target).roll.as_ref();
                     sources.push(StatSource {

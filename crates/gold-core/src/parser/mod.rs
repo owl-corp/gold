@@ -22,7 +22,8 @@ use self::item::{
 use self::meta::{is, is_gem, is_jewellery, known, Category, ItemCategory};
 use self::modifiers::{sum_stats_by_mod_type, ModifierMechanic, ModifierType};
 use self::stat_translations::{
-    lines_to_stat_strings, roll_or_minmax_avg, try_parse_translation, ParsedStat, Roll, RollGeneration, StatString,
+    lines_to_stat_strings, roll_or_minmax_avg, try_parse_translation, ItemContext, ParsedStat, Roll, RollGeneration,
+    StatString,
 };
 use crate::data::{BaseType, GameData};
 use crate::js;
@@ -1031,7 +1032,7 @@ fn parse_accessory(d: &GameData, section: &[&str], item: &mut ParsedItem) -> Res
                 string: text.to_string(),
                 unscalable: true,
             };
-            if let Some(found) = try_parse_translation(d, &stat, ModifierType::Pseudo, None)? {
+            if let Some(found) = try_parse_translation(d, &stat, ModifierType::Pseudo, ItemContext::default())? {
                 if found.stat.jewellery_quality.is_some() {
                     item.quality = Some(found.roll.as_ref().ok_or_else(|| ParseError::parse("no roll"))?.value as i64);
                     item.new_mods.push(ParsedModifier {
@@ -1146,7 +1147,7 @@ fn parse_mercenary_gems(d: &GameData, section: &[&str], item: &mut ParsedItem) -
             unscalable: true,
         },
         ModifierType::Pseudo,
-        warrant.as_ref(),
+        ItemContext::category(warrant.as_ref()),
     )?
     else {
         return Ok(Skipped);
@@ -1162,7 +1163,7 @@ fn parse_mercenary_gems(d: &GameData, section: &[&str], item: &mut ParsedItem) -
                 unscalable: true,
             },
             ModifierType::Pseudo,
-            warrant.as_ref(),
+            ItemContext::category(warrant.as_ref()),
         )?;
         let unknown = match &support {
             None => true,
@@ -1680,11 +1681,13 @@ fn parse_stats_from_mod(
 
     let mod_type = modifier.info.type_;
     let category = item.category.clone();
+    let item_ctx = ItemContext {
+        category: category.as_ref(),
+        ref_name: (!item.info.ref_name.is_empty()).then_some(item.info.ref_name.as_str()),
+        rarity: item.rarity,
+    };
     let not_parsed = lines_to_stat_strings(&d.cs, lines, &mut |stat| match try_parse_translation(
-        d,
-        &stat,
-        mod_type,
-        category.as_ref(),
+        d, &stat, mod_type, item_ctx,
     )? {
         Some(parsed) => {
             modifier.stats.push(parsed);

@@ -115,11 +115,7 @@ pub fn create_exact_stat_filters(
     chart_props(mode == Mode::Bulk, &mut ctx)?;
     valdo_bad_mods(&mut ctx)?;
 
-    let converted = ctx
-        .stats_by_type
-        .iter()
-        .map(|m| calculated_stat_to_filter(data, m, ctx.search_in_range, item))
-        .collect::<Result<Vec<_>>>()?;
+    let converted = calculated_stats_to_filters(data, &ctx.stats_by_type, ctx.search_in_range, item)?;
     ctx.filters.extend(converted);
 
     for filter in &mut ctx.filters {
@@ -259,11 +255,7 @@ pub fn init_ui_mod_filters(data: &GameData, item: &ParsedItem, search_stat_range
         ctx.stats_by_type.retain(|m| m.type_ != ModifierType::Veiled);
     }
 
-    let converted = ctx
-        .stats_by_type
-        .iter()
-        .map(|m| calculated_stat_to_filter(data, m, ctx.search_in_range, item))
-        .collect::<Result<Vec<_>>>()?;
+    let converted = calculated_stats_to_filters(data, &ctx.stats_by_type, ctx.search_in_range, item)?;
     ctx.filters.extend(converted);
 
     if item.mod_marks.is_veiled {
@@ -316,8 +308,8 @@ fn decode_oils(calc: &StatCalculated) -> Option<Vec<&'static str>> {
     Some(idx.into_iter().filter_map(|i| OILS.get(i as usize).copied()).collect())
 }
 
-/// The filter of a stat that picks one of several options (not a roll).
-fn option_stat_filter(calc: &StatCalculated, trade_id: &[String]) -> Result<Option<StatFilter>> {
+/// The filter of a stat that picks one of several options (optionally alongside a `#` roll).
+fn option_stat_filter(calc: &StatCalculated, trade_id: &[String]) -> Result<Option<(StatFilter, bool)>> {
     let stat = &calc.stat;
     if stat.trade.option != Some(true) {
         return Ok(None);
@@ -326,28 +318,36 @@ fn option_stat_filter(calc: &StatCalculated, trade_id: &[String]) -> Result<Opti
         .sources
         .first()
         .ok_or_else(|| anyhow::anyhow!("option stat without sources"))?;
-    Ok(Some(StatFilter {
-        trade_id: trade_id.to_vec(),
-        stat_ref: stat.ref_.clone(),
-        text: first.stat.translation.string.clone(),
-        tag: if calc.type_ == ModifierType::Enchant {
-            FilterTag::ENCHANT
-        } else {
-            FilterTag::VARIANT
+    // Option-only stats carry the option id in `contributes` (copied from `translation.value`,
+    // or synthesized for temple rooms); stats that also have a `#` roll keep the roll in
+    // `contributes` and the option id on `translation.value`.
+    let value = first
+        .stat
+        .translation
+        .value
+        .or_else(|| first.contributes.map(|c| c.value))
+        .ok_or_else(|| anyhow::anyhow!("option without value"))?;
+    let negate = first.stat.translation.negate.unwrap_or(false);
+    Ok(Some((
+        StatFilter {
+            trade_id: trade_id.to_vec(),
+            stat_ref: stat.ref_.clone(),
+            text: first.stat.translation.string.clone(),
+            tag: if calc.type_ == ModifierType::Enchant {
+                FilterTag::ENCHANT
+            } else {
+                FilterTag::VARIANT
+            },
+            oils: None,
+            sources: calc.sources.clone(),
+            not: None,
+            roll: None,
+            option: Some(FilterOption { value }),
+            hidden: None,
+            disabled: false,
         },
-        oils: None,
-        sources: calc.sources.clone(),
-        not: None,
-        roll: None,
-        option: Some(FilterOption {
-            value: first
-                .contributes
-                .ok_or_else(|| anyhow::anyhow!("option without value"))?
-                .value,
-        }),
-        hidden: None,
-        disabled: false,
-    }))
+        negate,
+    )))
 }
 
 /// The editable roll of a filter: bounds, default range and which side is the minimum.
@@ -410,6 +410,32 @@ fn build_filter_roll(
     fr
 }
 
+/// Converts calculated stats to filters, splitting multi-source option stats (e.g. multiple
+/// `Legacy of #` or `Allocates #` lines) into one filter per option.
+fn calculated_stats_to_filters(
+    data: &GameData,
+    stats_by_type: &[StatCalculated],
+    percent: f64,
+    item: &ParsedItem,
+) -> Result<Vec<StatFilter>> {
+    let mut out = Vec::with_capacity(stats_by_type.len());
+    for calc in stats_by_type {
+        if calc.stat.trade.option == Some(true) && calc.sources.len() > 1 {
+            for source in &calc.sources {
+                let single = StatCalculated {
+                    stat: calc.stat.clone(),
+                    type_: calc.type_,
+                    sources: vec![source.clone()],
+                };
+                out.push(calculated_stat_to_filter(data, &single, percent, item)?);
+            }
+        } else {
+            out.push(calculated_stat_to_filter(data, calc, percent, item)?);
+        }
+    }
+    Ok(out)
+}
+
 pub fn calculated_stat_to_filter(
     _data: &GameData,
     calc: &StatCalculated,
@@ -421,24 +447,29 @@ pub fn calculated_stat_to_filter(
     let type_ = calc.type_;
     let trade_id = stat.trade.ids.get(type_.as_str()).cloned().unwrap_or_default();
 
-    let option_filter = option_stat_filter(calc, &trade_id)?;
-
     let roll = stat_sources_total(&calc.sources, SumMode::Sum);
-    let translation = translate_stat_with_roll(calc, roll)?;
 
-    let mut filter = option_filter.unwrap_or_else(|| StatFilter {
-        trade_id,
-        stat_ref: stat.ref_.clone(),
-        text: translation.string.clone(),
-        tag: type_tag(type_),
-        oils: decode_oils(calc),
-        sources: sources.clone(),
-        not: None,
-        roll: None,
-        option: None,
-        hidden: None,
-        disabled: true,
-    });
+    let (mut filter, negate) = if let Some((filter, negate)) = option_stat_filter(calc, &trade_id)? {
+        (filter, negate)
+    } else {
+        let translation = translate_stat_with_roll(calc, roll)?;
+        (
+            StatFilter {
+                trade_id,
+                stat_ref: stat.ref_.clone(),
+                text: translation.string,
+                tag: type_tag(type_),
+                oils: decode_oils(calc),
+                sources: sources.clone(),
+                not: None,
+                roll: None,
+                option: None,
+                hidden: None,
+                disabled: true,
+            },
+            translation.negate,
+        )
+    };
 
     if stat.better == 0 {
         if type_ != ModifierType::Enchant {
@@ -468,7 +499,7 @@ pub fn calculated_stat_to_filter(
         }
     }
 
-    if let Some(roll) = roll.filter(|_| filter.option.is_none()) {
+    if let Some(roll) = roll.filter(|_| filter.option.is_none() || filter.text.contains('#')) {
         if item.rarity == Some(ItemRarity::Magic)
             && (item.status.is_unmodifiable || item.status.is_corrupted || item.origin.is_mirrored)
         {
@@ -499,14 +530,7 @@ pub fn calculated_stat_to_filter(
             }
         });
 
-        filter.roll = Some(build_filter_roll(
-            calc,
-            item,
-            roll,
-            percent,
-            goodness,
-            translation.negate,
-        ));
+        filter.roll = Some(build_filter_roll(calc, item, roll, percent, goodness, negate));
     }
 
     Ok(filter)

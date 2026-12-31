@@ -421,6 +421,202 @@ Adds 26(25-29) to 43(37-45) Fire damage to Attacks
 }
 
 #[test]
+fn poe2_prism_of_belief_keeps_both_skill_option_and_level_roll() {
+    let data = poe2_data();
+    let text = "\
+Item Class: Jewels
+Rarity: Unique
+Prism of Belief
+Diamond
+--------
+Limited to: 1
+--------
+Item Level: 76
+--------
+{ Unique Modifier }
++2(1-2) to Level of all Freezing Trap Skills
+--------
+Entropy can be reversed.
+--------
+Place into an allocated Jewel Socket on the Passive Skill Tree. Right click to remove from the Socket.
+--------
+Corrupted
+";
+    let item = parse_clipboard(&data, text).unwrap();
+    assert_eq!(item.rarity, Some(ItemRarity::Unique));
+    assert_eq!(item.info.ref_name, "Prism of Belief");
+    assert!(item.unknown_modifiers.is_empty(), "{:?}", item.unknown_modifiers);
+
+    let presets = create_presets(&data, &item, &opts()).unwrap();
+    let active = presets.presets.iter().find(|p| p.id == presets.active).unwrap();
+    let stat = active
+        .stats
+        .iter()
+        .find(|s| s.stat_ref == "# to Level of all # Skills")
+        .unwrap();
+    assert!(!stat.disabled);
+    assert_eq!(stat.option.as_ref().map(|o| o.value), Some(270.0));
+    assert_eq!(stat.roll.as_ref().map(|r| (r.value, r.min)), Some((2.0, Some(2.0))));
+
+    let req = serde_json::to_value(create_trade_request(&data, &active.filters, &active.stats).unwrap()).unwrap();
+    assert_eq!(req["query"]["name"], "Prism of Belief");
+    assert_eq!(req["query"]["type"], "Diamond");
+    let filters = req["query"]["stats"][0]["filters"].as_array().unwrap();
+    assert_eq!(
+        filters,
+        &[serde_json::json!({
+            "id": "explicit.stat_448592698",
+            "value": { "min": 2, "option": 270 },
+            "disabled": false,
+        })]
+    );
+}
+
+#[test]
+fn poe2_filter_select_and_with_ref_stat_resolvers() {
+    let data = poe2_data();
+
+    // Non-jewel item with a keystone other than Ancestral Bond (strat: filter).
+    let eldritch_helm = "\
+Item Class: Helmets
+Rarity: Unique
+Mask of the Stitched Demon
+Feathered Tiara
+--------
+Energy Shield: 50
+--------
+Item Level: 75
+--------
+{ Unique Modifier }
+Eldritch Battery
+";
+    let item = parse_clipboard(&data, eldritch_helm).unwrap();
+    assert!(item.unknown_modifiers.is_empty(), "{:?}", item.unknown_modifiers);
+    let presets = create_presets(&data, &item, &opts()).unwrap();
+    let active = presets.presets.iter().find(|p| p.id == presets.active).unwrap();
+    let req = serde_json::to_value(create_trade_request(&data, &active.filters, &active.stats).unwrap()).unwrap();
+    assert!(
+        req["query"]["stats"][0]["filters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["id"] == "explicit.stat_2262736444"),
+        "{req}"
+    );
+
+    // Precursor/Overseer Tablet (TowerAugment category alias + Overseer Tablet ref_name).
+    let tablet = "\
+Item Class: Tablet
+Rarity: Magic
+Overseer Tablet
+--------
+Item Level: 80
+--------
+{ Prefix Modifier }
+10% increased Rarity of Items found in Map
+{ Suffix Modifier }
+Map contains an additional Shrine
+";
+    let item = parse_clipboard(&data, tablet).unwrap();
+    assert!(item.unknown_modifiers.is_empty(), "{:?}", item.unknown_modifiers);
+    let presets = create_presets(&data, &item, &opts()).unwrap();
+    let active = presets.presets.iter().find(|p| p.id == presets.active).unwrap();
+    let ids: Vec<&str> = active
+        .stats
+        .iter()
+        .flat_map(|s| s.trade_id.iter().map(String::as_str))
+        .collect();
+    // TowerAugment maps to the map-rarity stat, not player rarity.
+    assert!(ids.contains(&"explicit.stat_2306002879"), "{ids:?}");
+    // Overseer Tablet selects the Overseer-specific Shrine stat.
+    assert!(ids.contains(&"explicit.stat_3042527515"), "{ids:?}");
+
+    // PoE 2 Relic matches "Sanctum Relic" in select resolvers.
+    let relic = "\
+Item Class: Relics
+Rarity: Magic
+Amphora Relic
+--------
+Item Level: 75
+--------
+{ Prefix Modifier }
+15% increased Evasion Rating
+";
+    let item = parse_clipboard(&data, relic).unwrap();
+    assert!(item.unknown_modifiers.is_empty(), "{:?}", item.unknown_modifiers);
+    let presets = create_presets(&data, &item, &opts()).unwrap();
+    let active = presets.presets.iter().find(|p| p.id == presets.active).unwrap();
+    let ids: Vec<&str> = active
+        .stats
+        .iter()
+        .flat_map(|s| s.trade_id.iter().map(String::as_str))
+        .collect();
+    assert!(ids.contains(&"sanctum.stat_3882471944"), "{ids:?}");
+
+    // WithRef distinguishes Vestige of Darkness from Sandstorm Visage.
+    let vestige = "\
+Item Class: Helmets
+Rarity: Unique
+Vestige of Darkness
+Tenebrous Crown
+--------
+Item Level: 80
+--------
+{ Unique Modifier }
+Enemies in your Presence are Blinded
+";
+    let item = parse_clipboard(&data, vestige).unwrap();
+    assert!(item.unknown_modifiers.is_empty(), "{:?}", item.unknown_modifiers);
+    let presets = create_presets(&data, &item, &opts()).unwrap();
+    let active = presets.presets.iter().find(|p| p.id == presets.active).unwrap();
+    let ids: Vec<&str> = active
+        .stats
+        .iter()
+        .flat_map(|s| s.trade_id.iter().map(String::as_str))
+        .collect();
+    assert!(ids.contains(&"explicit.stat_2080373320"), "{ids:?}");
+}
+
+#[test]
+fn poe2_multi_option_stat_emits_filter_for_each_option() {
+    let data = poe2_data();
+    let text = "\
+Item Class: Belts
+Rarity: Unique
+Headhunter
+Heavy Belt
+--------
+Item Level: 80
+--------
+{ Unique Modifier }
+Legacy of Gold
+{ Unique Modifier }
+Legacy of Ruby
+";
+    let item = parse_clipboard(&data, text).unwrap();
+    assert!(item.unknown_modifiers.is_empty(), "{:?}", item.unknown_modifiers);
+    let presets = create_presets(&data, &item, &opts()).unwrap();
+    let active = presets.presets.iter().find(|p| p.id == presets.active).unwrap();
+    let req = serde_json::to_value(create_trade_request(&data, &active.filters, &active.stats).unwrap()).unwrap();
+    let filters = req["query"]["stats"][0]["filters"].as_array().unwrap();
+    assert_eq!(
+        filters,
+        &[
+            serde_json::json!({
+                "id": "explicit.stat_264262054",
+                "value": { "option": 5 },
+                "disabled": false,
+            }),
+            serde_json::json!({
+                "id": "explicit.stat_264262054",
+                "value": { "option": 9 },
+                "disabled": false,
+            }),
+        ]
+    );
+}
+
+#[test]
 fn poe2_items_ndjson_has_no_unnamed_or_broken_uniques() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/poe2/en/items.ndjson");
     let content = std::fs::read_to_string(&path).unwrap();

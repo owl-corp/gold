@@ -7,7 +7,7 @@ use crate::parser::advanced::Generation;
 use crate::parser::item::ItemRarity;
 use crate::parser::meta::{is, Category, ItemCategory};
 use crate::parser::modifiers::{ModifierType, StatRoll};
-use crate::parser::stat_translations::resolve_translation;
+use crate::parser::stat_translations::{resolve_translation, ItemContext};
 use anyhow::{anyhow, bail, Result};
 
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
@@ -28,7 +28,7 @@ pub fn find_and_resolve_by_ref(
         StatOrGroup::Stat(s) => Some((**s).clone()),
         StatOrGroup::Group(g) => match g.resolve {
             StatGroupResolver::Select { .. } | StatGroupResolver::TrivialMerge => {
-                resolve_translation(g, "", mod_type, category, None)
+                resolve_translation(g, "", mod_type, ItemContext::category(category), None)
             }
             _ => None,
         },
