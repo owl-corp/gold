@@ -510,7 +510,7 @@ fn min_max(roll: Option<&crate::price_check::filters::FilterRoll>, divisor: f64)
 }
 
 /// One entry of a stat group, from a trade id and the filter's numbers.
-fn trade_id_to_query(id: &str, stat: &StatFilter) -> StatQuery {
+fn trade_id_to_query(game: Game, id: &str, stat: &StatFilter) -> StatQuery {
     let mut roll = stat.roll.as_ref();
 
     let div: f64 = if id.starts_with("{div_by_100}") { 100.0 } else { 1.0 };
@@ -527,27 +527,37 @@ fn trade_id_to_query(id: &str, stat: &StatFilter) -> StatQuery {
 
     let (min, max) = min_max(roll, div);
     let mut value = Range::new(min, max);
-    value.option = stat.option.as_ref().map(|o| Num(o.value));
+    let id = match (game, &stat.option) {
+        // PoE 2 trade2 encodes option stats in the stat id (`<id>|<option>`) instead of `value.option`.
+        (Game::Poe2, Some(opt)) => format!("{id}|{}", opt.value as i64),
+        (_, opt) => {
+            value.option = opt.as_ref().map(|o| Num(o.value));
+            id.to_string()
+        }
+    };
     StatQuery {
-        id: id.to_string(),
+        id,
         value,
         disabled: stat.disabled,
     }
 }
 
-fn every_trade_id_to_query(stat: &StatFilter) -> Vec<StatQuery> {
-    stat.trade_id.iter().map(|id| trade_id_to_query(id, stat)).collect()
+fn every_trade_id_to_query(game: Game, stat: &StatFilter) -> Vec<StatQuery> {
+    stat.trade_id
+        .iter()
+        .map(|id| trade_id_to_query(game, id, stat))
+        .collect()
 }
 
 /// A stat with several trade ids matches if any one of them does.
-fn append_and_filter(stat: &StatFilter, and_group: &mut Vec<StatQuery>, all_groups: &mut Vec<StatGroup>) {
+fn append_and_filter(game: Game, stat: &StatFilter, and_group: &mut Vec<StatQuery>, all_groups: &mut Vec<StatGroup>) {
     if let [id] = stat.trade_id.as_slice() {
-        and_group.push(trade_id_to_query(id, stat));
+        and_group.push(trade_id_to_query(game, id, stat));
     } else {
         all_groups.push(StatGroup::count(
             Range::new(Some(1.0), None),
             stat.disabled,
-            every_trade_id_to_query(stat),
+            every_trade_id_to_query(game, stat),
         ));
     }
 }
@@ -856,9 +866,9 @@ pub fn create_trade_request(data: &GameData, filters: &ItemFilters, stats: &[Sta
 
     for stat in &real {
         if stat.not == Some(true) {
-            not_filters.extend(every_trade_id_to_query(stat));
+            not_filters.extend(every_trade_id_to_query(data.game, stat));
         } else {
-            append_and_filter(stat, &mut and_filters, &mut groups);
+            append_and_filter(data.game, stat, &mut and_filters, &mut groups);
         }
     }
 

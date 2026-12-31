@@ -465,8 +465,8 @@ Corrupted
     assert_eq!(
         filters,
         &[serde_json::json!({
-            "id": "explicit.stat_448592698",
-            "value": { "min": 2, "option": 270 },
+            "id": "explicit.stat_448592698|270",
+            "value": { "min": 2 },
             "disabled": false,
         })]
     );
@@ -603,13 +603,13 @@ Legacy of Ruby
         filters,
         &[
             serde_json::json!({
-                "id": "explicit.stat_264262054",
-                "value": { "option": 5 },
+                "id": "explicit.stat_264262054|5",
+                "value": {},
                 "disabled": false,
             }),
             serde_json::json!({
-                "id": "explicit.stat_264262054",
-                "value": { "option": 9 },
+                "id": "explicit.stat_264262054|9",
+                "value": {},
                 "disabled": false,
             }),
         ]
