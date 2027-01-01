@@ -116,7 +116,7 @@ fn for_skill_gem(item: &ParsedItem) -> DetailsId {
         || name == "Blood and Sand"
         || level.is_some_and(|l| l >= 20)
     {
-        v += &level.map(|l| l.to_string()).unwrap_or_default();
+        v += &level.map_or_default(|l| l.to_string());
     } else {
         v += "1";
     }

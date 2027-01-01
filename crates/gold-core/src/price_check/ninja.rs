@@ -310,7 +310,7 @@ impl NinjaDb {
                             name: item.name.clone(),
                             variant: None,
                             chaos: l.primary_value * multiplier,
-                            graph: l.sparkline.as_ref().map(|s| s.data.clone()).unwrap_or_default(),
+                            graph: l.sparkline.as_ref().map_or_default(|s| s.data.clone()),
                             details_id: item.details_id.clone(),
                         })
                     })
@@ -342,7 +342,7 @@ impl NinjaDb {
                             .then(|| l.base_type.clone().filter(|b| !b.is_empty()))
                             .flatten(),
                         chaos: l.primary_value * multiplier,
-                        graph: l.sparkline.as_ref().map(|s| s.data.clone()).unwrap_or_default(),
+                        graph: l.sparkline.as_ref().map_or_default(|s| s.data.clone()),
                         details_id: l.details_id.clone(),
                     })
                     .collect()

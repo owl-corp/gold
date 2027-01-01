@@ -301,7 +301,7 @@ pub fn extra_items(trade_items: &str, static_data: &str, shipped: &str) -> Resul
             if e.text.is_empty() || listed.contains(e.text.as_str()) {
                 continue;
             }
-            let image = e.image.as_deref().map(|i| format!("{POE_CDN}{i}")).unwrap_or_default();
+            let image = e.image.as_deref().map_or_default(|i| format!("{POE_CDN}{i}"));
             let (namespace, record) = if g.id == "Cards" {
                 (
                     "DIVINATION_CARD",

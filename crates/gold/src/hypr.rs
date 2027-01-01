@@ -160,7 +160,7 @@ pub async fn active_class() -> Result<String> {
         class: String,
     }
     let out = request("j/activewindow").await?;
-    Ok(serde_json::from_str::<W>(&out).map(|w| w.class).unwrap_or_default())
+    Ok(serde_json::from_str::<W>(&out).map_or_default(|w| w.class))
 }
 
 /// Which Path of Exile window is currently focused, if any.

@@ -28,7 +28,8 @@
           cargoLock.lockFile = ./Cargo.lock;
           cargoBuildFlags = [ "-p" "gold" ];
 
-          nativeBuildInputs = [ pkgs.makeWrapper ];
+          nativeBuildInputs = [ pkgs.makeWrapper pkgs.pkg-config ];
+          buildInputs = [ pkgs.aws-lc ];
 
           postInstall = ''
             mkdir -p $out/share/gold/data/en $out/share/gold/data/poe2/en $out/share/gold/quickshell

@@ -47,7 +47,7 @@ fn stat_to_not_filter(stat: &Stat, type_: ModifierType, negate_string: bool, dis
     StatFilter {
         trade_id: stat.trade.ids.get(type_.as_str()).cloned().unwrap_or_default(),
         stat_ref: stat.ref_.clone(),
-        text: matcher.map(|m| m.string.clone()).unwrap_or_default(),
+        text: matcher.map_or_default(|m| m.string.clone()),
         tag: FilterTag(type_.as_str()),
         oils: None,
         sources: vec![],
