@@ -1,7 +1,6 @@
 //! State shared by every command: game data, HTTP client, league and cached prices.
 use crate::config::Config;
 use crate::session::Session;
-use crate::stash::StashSession;
 use anyhow::{anyhow, Context, Result};
 use gold_core::data::GameData;
 use gold_core::leagues;
@@ -36,7 +35,6 @@ pub struct App {
     jar: gold_core::http::SessionJar,
     has_session: AtomicBool,
     pub session: parking_lot::Mutex<Option<Session>>,
-    pub stash: parking_lot::Mutex<Option<StashSession>>,
     poe1: GameState,
     poe2: Option<GameState>,
     config: Config,
@@ -72,7 +70,6 @@ impl App {
             jar,
             has_session,
             session: parking_lot::Mutex::new(None),
-            stash: parking_lot::Mutex::new(None),
             config,
             epoch: AtomicU64::new(0),
         })

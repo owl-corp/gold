@@ -1,0 +1,1182 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Gold — PoE 2 Stash</title>
+  <style>
+    :root {
+      --bg-light: #f4f5f8;
+      --bg-dark: #0e1015;
+      --surface-light: #ffffff;
+      --surface-dark: #161922;
+      --surface-2-light: #eceff4;
+      --surface-2-dark: #1e2230;
+      --border-light: #d7dce5;
+      --border-dark: #282d3e;
+      --text-light: #181c24;
+      --text-dark: #e6e9f2;
+      --muted-light: #5c6578;
+      --muted-dark: #8c95ab;
+      --accent-light: #9a6b00;
+      --accent-dark: #e6b84c;
+      --blue-light: #1d5fd1;
+      --blue-dark: #7aa2f7;
+      --green-light: #167942;
+      --green-dark: #73daca;
+      --red-light: #c02a3d;
+      --red-dark: #f7768e;
+
+      --bg: var(--bg-light);
+      --surface: var(--surface-light);
+      --surface-2: var(--surface-2-light);
+      --border: var(--border-light);
+      --text: var(--text-light);
+      --muted: var(--muted-light);
+      --accent: var(--accent-light);
+      --blue: var(--blue-light);
+      --green: var(--green-light);
+      --red: var(--red-light);
+
+      @media (prefers-color-scheme: dark) {
+        --bg: var(--bg-dark);
+        --surface: var(--surface-dark);
+        --surface-2: var(--surface-2-dark);
+        --border: var(--border-dark);
+        --text: var(--text-dark);
+        --muted: var(--muted-dark);
+        --accent: var(--accent-dark);
+        --blue: var(--blue-dark);
+        --green: var(--green-dark);
+        --red: var(--red-dark);
+      }
+
+      @supports (color: light-dark(white, black)) {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --surface-2: light-dark(var(--surface-2-light), var(--surface-2-dark));
+        --border: light-dark(var(--border-light), var(--border-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --accent: light-dark(var(--accent-light), var(--accent-dark));
+        --blue: light-dark(var(--blue-light), var(--blue-dark));
+        --green: light-dark(var(--green-light), var(--green-dark));
+        --red: light-dark(var(--red-light), var(--red-dark));
+      }
+
+      color-scheme: light dark;
+      accent-color: var(--accent);
+      scrollbar-color: var(--muted) var(--surface);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.4;
+    }
+
+    .app-shell {
+      display: grid;
+      grid-template-columns: 270px minmax(0, 1fr);
+      min-block-size: 100dvh;
+    }
+
+    @media (max-width: 860px) {
+      .app-shell { grid-template-columns: 1fr; }
+    }
+
+    /* Left Sidebar (WealthyExile-style stash tab selector) */
+    aside.sidebar {
+      background: var(--surface);
+      border-inline-end: 1px solid var(--border);
+      padding: 1.1rem 0.95rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+
+    .brand {
+      display: grid;
+      gap: 0.2rem;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.15rem;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-meta {
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .sidebar-section {
+      display: grid;
+      gap: 0.5rem;
+    }
+
+    .sidebar-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+
+    .sidebar-title {
+      font-size: 0.74rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+
+    .link-btn {
+      background: transparent;
+      border: 0;
+      padding: 0;
+      font: inherit;
+      font-size: 0.78rem;
+      color: var(--blue);
+      cursor: pointer;
+    }
+
+    .link-btn:hover { text-decoration: underline; }
+
+    .tab-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 0.25rem;
+      max-block-size: 52vh;
+      overflow-y: auto;
+    }
+
+    .tab-item label {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.42rem 0.5rem;
+      border-radius: 7px;
+      cursor: pointer;
+      font-size: 0.86rem;
+    }
+
+    .tab-item label:hover { background: var(--surface-2); }
+    .tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tab-val { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--accent); font-size: 0.82rem; }
+
+    .min-price-row {
+      display: grid;
+      gap: 0.3rem;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    .min-price-row input {
+      font: inherit;
+      padding: 0.38rem 0.6rem;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      inline-size: 100%;
+    }
+
+    /* Main Workspace */
+    main.workspace {
+      padding: 1.25rem 1.5rem 2.5rem;
+      display: grid;
+      align-content: start;
+      gap: 1.1rem;
+      max-inline-size: 1200px;
+    }
+
+    .hero {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1rem 1.25rem;
+    }
+
+    .hero-stats {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 1.4rem;
+    }
+
+    .stat-block {
+      display: grid;
+      gap: 0.1rem;
+    }
+
+    .stat-label {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+
+    .stat-big {
+      font-size: 1.75rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--accent);
+    }
+
+    .stat-med {
+      font-size: 1.15rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stat-sub {
+      font-size: 0.82rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .pos { color: var(--green); }
+    .neg { color: var(--red); }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+
+    button.btn {
+      font: inherit;
+      font-size: 0.86rem;
+      font-weight: 600;
+      padding: 0.48rem 0.85rem;
+      min-block-size: 36px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      cursor: pointer;
+    }
+
+    button.btn:hover:not(:disabled) { filter: brightness(1.06); }
+    button.btn:disabled { opacity: 0.55; cursor: default; }
+    button.btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+    button.btn.warn { border-color: var(--accent); color: var(--accent); }
+
+    button:focus-visible, input:focus-visible, .table-wrapper:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 2px;
+    }
+
+    .banner {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-inline-start: 4px solid var(--blue);
+      border-radius: 8px;
+      padding: 0.6rem 0.9rem;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+
+    .banner.warn { border-inline-start-color: var(--accent); color: var(--text); }
+    .banner.err { border-inline-start-color: var(--red); color: var(--red); }
+
+    .chart-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 0.85rem 1.1rem;
+      display: grid;
+      gap: 0.4rem;
+    }
+
+    .chart-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .chart-card svg {
+      display: block;
+      inline-size: 100%;
+      block-size: 110px;
+    }
+
+    /* Controls bar: tabs + search + category pills */
+    .controls {
+      display: grid;
+      gap: 0.65rem;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      border-block-end: 1px solid var(--border);
+    }
+
+    [role="tablist"] {
+      display: flex;
+      overflow-x: auto;
+      gap: 0.2rem;
+    }
+
+    [role="tab"] {
+      position: relative;
+      flex: none;
+      font: inherit;
+      font-size: 0.9rem;
+      padding: 0.55rem 0.9rem;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+    }
+
+    [role="tab"]:hover { color: var(--text); }
+    [role="tab"][aria-selected="true"] { color: var(--text); }
+    [role="tab"][aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 0 0;
+      border-block-end: 3px solid var(--accent);
+    }
+
+    .search-box input {
+      font: inherit;
+      font-size: 0.88rem;
+      padding: 0.4rem 0.75rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      min-inline-size: 220px;
+      margin-block-end: 0.35rem;
+    }
+
+    .cat-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+    }
+
+    .cat-pill {
+      font: inherit;
+      font-size: 0.78rem;
+      padding: 0.25rem 0.65rem;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      cursor: pointer;
+    }
+
+    .cat-pill[aria-pressed="true"] {
+      background: var(--surface-2);
+      border-color: var(--accent);
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .panels { display: grid; }
+    .panels > [role="tabpanel"] { grid-area: 1 / 1; }
+
+    .panel-inner {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      max-block-size: min(620px, 64vh);
+      container-type: inline-size;
+    }
+
+    table {
+      width: 100%;
+      min-inline-size: 560px;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 0.9rem;
+    }
+
+    .sr-only {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 2;
+      background: var(--surface-2);
+    }
+
+    th, td {
+      padding: 0.58rem 0.85rem;
+      border-block-end: 1px solid var(--border);
+      text-align: start;
+      white-space: nowrap;
+    }
+
+    th:has(> button) { padding: 0; }
+
+    th > button {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+      inline-size: 100%;
+      min-block-size: 36px;
+      padding: 0.58rem 0.85rem;
+      font: inherit;
+      font-weight: 600;
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      background: transparent;
+      border: 0;
+      cursor: pointer;
+    }
+
+    th[data-type="number"] > button { justify-content: flex-end; }
+    td.num { text-align: end; font-variant-numeric: tabular-nums; }
+    td.val { font-weight: 700; color: var(--accent); }
+    td.muted { color: var(--muted); }
+
+    th[aria-sort] > button { color: var(--text); }
+    th > button .sort-icon { opacity: 0.35; font-size: 0.72rem; }
+    th[aria-sort] > button .sort-icon { opacity: 1; color: var(--accent); }
+    th[aria-sort="ascending"] > button .sort-icon::before { content: "▲"; }
+    th[aria-sort="descending"] > button .sort-icon::before { content: "▼"; }
+    th:not([aria-sort]) > button .sort-icon::before { content: "⇅"; }
+
+    tbody tr:hover { background: var(--surface-2); }
+    tbody th {
+      font-weight: 500;
+      position: sticky;
+      inset-inline-start: 0;
+      background: var(--surface);
+      z-index: 1;
+    }
+    tbody tr:hover th { background: var(--surface-2); }
+
+    .empty {
+      padding: 2rem 1.25rem;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    dialog:modal {
+      overscroll-behavior: contain;
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 1.35rem 1.5rem;
+      max-inline-size: min(460px, calc(100vw - 2rem));
+      inline-size: 100%;
+    }
+
+    dialog::backdrop {
+      background: rgb(0 0 0 / 0.55);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+
+    dialog h1 { margin: 0 0 0.45rem; font-size: 1.15rem; }
+    dialog p { margin: 0 0 1rem; font-size: 0.88rem; color: var(--muted); }
+
+    .field { display: grid; gap: 0.35rem; margin-block-end: 1rem; }
+    .field label { font-size: 0.85rem; font-weight: 600; }
+    .field input {
+      font: inherit;
+      padding: 0.55rem 0.75rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+    }
+
+    .dialog-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
+
+    @container (width < 560px) {
+      table { min-inline-size: 0; }
+      table, thead, tbody, tr, th, td { display: block; }
+      thead { display: none; }
+      tbody tr {
+        margin: 0.6rem;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      tbody th { position: static; background: var(--surface-2); font-weight: 700; }
+      td {
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+        border-block-end: 1px solid var(--border);
+      }
+      td:last-child { border-block-end: 0; }
+      td::before { content: attr(data-label); color: var(--muted); font-weight: 500; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Stash tab filters">
+      <div class="brand">
+        <h1>Gold Stash</h1>
+        <span id="league-meta" class="brand-meta">Loading…</span>
+      </div>
+
+      <div class="sidebar-section">
+        <div class="sidebar-head">
+          <span class="sidebar-title">Stash Tabs</span>
+          <div>
+            <button type="button" id="tabs-all" class="link-btn">All</button>
+            <span class="brand-meta">·</span>
+            <button type="button" id="tabs-none" class="link-btn">None</button>
+          </div>
+        </div>
+        <ul id="sidebar-tabs" class="tab-list"></ul>
+      </div>
+
+      <div class="sidebar-section">
+        <label class="min-price-row" for="min-value">
+          <span class="sidebar-title">Min Item Total (<span id="min-unit">ex</span>)</span>
+          <input id="min-value" type="number" min="0" step="1" value="0">
+        </label>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <section class="hero" aria-label="Net worth overview">
+        <div class="hero-stats">
+          <div class="stat-block">
+            <span class="stat-label">Net Worth</span>
+            <span id="kpi-total" class="stat-big">—</span>
+            <span id="kpi-secondary" class="stat-sub"></span>
+          </div>
+          <div class="stat-block">
+            <span class="stat-label">Change / Rate</span>
+            <span id="kpi-delta" class="stat-med">—</span>
+            <span id="kpi-rate" class="stat-sub"></span>
+          </div>
+          <div class="stat-block">
+            <span class="stat-label">Items</span>
+            <span id="kpi-items" class="stat-med">—</span>
+            <span id="kpi-synced" class="stat-sub"></span>
+          </div>
+          <div class="stat-block">
+            <span class="stat-label">Divine</span>
+            <span id="kpi-div" class="stat-med">—</span>
+            <span class="stat-sub">poe.ninja</span>
+          </div>
+        </div>
+        <div class="actions">
+          <button type="button" id="session-btn" class="btn" command="show-modal" commandfor="session-dialog">POESESSID</button>
+          <button type="button" id="full-sync-btn" class="btn">Full Sync</button>
+          <button type="button" id="sync-btn" class="btn primary">Sync</button>
+        </div>
+      </section>
+
+      <div id="status-banner" class="banner" hidden></div>
+
+      <section id="chart-card" class="chart-card" hidden aria-label="Net worth trend">
+        <div class="chart-head">
+          <span class="sidebar-title">Net Worth History</span>
+          <span id="chart-range"></span>
+        </div>
+        <div id="chart-box"></div>
+      </section>
+
+      <div class="controls">
+        <div class="toolbar">
+          <div role="tablist" aria-label="Stash breakdown views">
+            <button type="button" role="tab" id="tab-items" aria-selected="true" tabindex="0">Items</button>
+            <button type="button" role="tab" id="tab-categories" aria-selected="false" tabindex="-1">Categories</button>
+            <button type="button" role="tab" id="tab-history" aria-selected="false" tabindex="-1">Snapshots</button>
+          </div>
+          <div class="search-box">
+            <label for="filter-input" class="sr-only">Search items</label>
+            <input id="filter-input" type="search" placeholder="Search items…">
+          </div>
+        </div>
+        <div id="cat-pills" class="cat-pills" aria-label="Filter by category"></div>
+      </div>
+
+      <div id="sort-status" role="status" class="sr-only"></div>
+
+      <div class="panels">
+        <div role="tabpanel" id="panel-items" aria-labelledby="tab-items" tabindex="0">
+          <div class="panel-inner">
+            <div tabindex="0" role="region" aria-labelledby="cap-items" class="table-wrapper">
+              <table id="tbl-items">
+                <caption id="cap-items" class="sr-only">Priced stash items</caption>
+                <thead>
+                  <tr>
+                    <th scope="col" data-type="text"><button type="button" commandfor="tbl-items" command="--sort" aria-description="Sortable">Item <span class="sort-icon" aria-hidden="true"></span></button></th>
+                    <th scope="col" data-type="text"><button type="button" commandfor="tbl-items" command="--sort" aria-description="Sortable">Category <span class="sort-icon" aria-hidden="true"></span></button></th>
+                    <th scope="col" data-type="text"><button type="button" commandfor="tbl-items" command="--sort" aria-description="Sortable">Tab <span class="sort-icon" aria-hidden="true"></span></button></th>
+                    <th scope="col" data-type="number"><button type="button" commandfor="tbl-items" command="--sort" aria-description="Sortable">Qty <span class="sort-icon" aria-hidden="true"></span></button></th>
+                    <th scope="col" data-type="number"><button type="button" commandfor="tbl-items" command="--sort" aria-description="Sortable">Unit <span class="sort-icon" aria-hidden="true"></span></button></th>
+                    <th scope="col" data-type="number" aria-sort="descending"><button type="button" commandfor="tbl-items" command="--sort" aria-description="Sortable">Total <span class="sort-icon" aria-hidden="true"></span></button></th>
+                    <th scope="col" data-type="number"><button type="button" commandfor="tbl-items" command="--sort" aria-description="Sortable">Share <span class="sort-icon" aria-hidden="true"></span></button></th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+            <div id="empty-items" class="empty" hidden>No matching priced items. Click Sync to fetch your public/merchant PoE 2 tabs.</div>
+          </div>
+        </div>
+
+        <div role="tabpanel" id="panel-categories" aria-labelledby="tab-categories" hidden="until-found">
+          <div class="panel-inner">
+            <div tabindex="0" role="region" aria-labelledby="cap-cats" class="table-wrapper">
+              <table id="tbl-cats">
+                <caption id="cap-cats" class="sr-only">Stash value by category</caption>
+                <thead>
+                  <tr>
+                    <th scope="col" data-type="text"><button type="button" commandfor="tbl-cats" command="--sort" aria-description="Sortable">Category <span class="sort-icon" aria-hidden="true"></span></button></th>
+                    <th scope="col" data-type="number"><button type="button" commandfor="tbl-cats" command="--sort" aria-description="Sortable">Items <span class="sort-icon" aria-hidden="true"></span></button></th>
+                    <th scope="col" data-type="number" aria-sort="descending"><button type="button" commandfor="tbl-cats" command="--sort" aria-description="Sortable">Total <span class="sort-icon" aria-hidden="true"></span></button></th>
+                    <th scope="col" data-type="number"><button type="button" commandfor="tbl-cats" command="--sort" aria-description="Sortable">Share <span class="sort-icon" aria-hidden="true"></span></button></th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+            <div id="empty-cats" class="empty" hidden>No categories yet.</div>
+          </div>
+        </div>
+
+        <div role="tabpanel" id="panel-history" aria-labelledby="tab-history" hidden="until-found">
+          <div class="panel-inner">
+            <div tabindex="0" role="region" aria-labelledby="cap-history" class="table-wrapper">
+              <table id="tbl-history">
+                <caption id="cap-history" class="sr-only">Stash wealth snapshots</caption>
+                <thead>
+                  <tr>
+                    <th scope="col" data-type="number" aria-sort="descending"><button type="button" commandfor="tbl-history" command="--sort" aria-description="Sortable">When <span class="sort-icon" aria-hidden="true"></span></button></th>
+                    <th scope="col" data-type="number"><button type="button" commandfor="tbl-history" command="--sort" aria-description="Sortable">Items <span class="sort-icon" aria-hidden="true"></span></button></th>
+                    <th scope="col" data-type="number"><button type="button" commandfor="tbl-history" command="--sort" aria-description="Sortable">Tabs <span class="sort-icon" aria-hidden="true"></span></button></th>
+                    <th scope="col" data-type="number"><button type="button" commandfor="tbl-history" command="--sort" aria-description="Sortable">Net Worth <span class="sort-icon" aria-hidden="true"></span></button></th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+            <div id="empty-history" class="empty" hidden>No snapshots yet. Completed syncs record a snapshot automatically.</div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="session-dialog" closedby="any" aria-labelledby="session-title">
+    <h1 id="session-title">Set POESESSID</h1>
+    <p>Copy your <code>POESESSID</code> cookie from <code>www.pathofexile.com</code> (DevTools &rarr; Storage &rarr; Cookies). Stored locally with <code>0600</code> permissions and sent only to <code>www.pathofexile.com</code>.</p>
+    <form method="dialog">
+      <div class="field">
+        <label for="poesessid-input">POESESSID</label>
+        <input id="poesessid-input" type="password" autocomplete="off" spellcheck="false" autofocus required>
+      </div>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="btn" formnovalidate>Cancel</button>
+        <button type="submit" value="save" class="btn primary">Save &amp; Sync</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script>
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    const relTime = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+
+    const els = {
+      leagueMeta: document.getElementById('league-meta'),
+      sidebarTabs: document.getElementById('sidebar-tabs'),
+      tabsAll: document.getElementById('tabs-all'),
+      tabsNone: document.getElementById('tabs-none'),
+      minValue: document.getElementById('min-value'),
+      minUnit: document.getElementById('min-unit'),
+      syncBtn: document.getElementById('sync-btn'),
+      fullSyncBtn: document.getElementById('full-sync-btn'),
+      sessionBtn: document.getElementById('session-btn'),
+      kpiTotal: document.getElementById('kpi-total'),
+      kpiSecondary: document.getElementById('kpi-secondary'),
+      kpiDelta: document.getElementById('kpi-delta'),
+      kpiRate: document.getElementById('kpi-rate'),
+      kpiItems: document.getElementById('kpi-items'),
+      kpiSynced: document.getElementById('kpi-synced'),
+      kpiDiv: document.getElementById('kpi-div'),
+      banner: document.getElementById('status-banner'),
+      chartCard: document.getElementById('chart-card'),
+      chartRange: document.getElementById('chart-range'),
+      chartBox: document.getElementById('chart-box'),
+      catPills: document.getElementById('cat-pills'),
+      filter: document.getElementById('filter-input'),
+      sortStatus: document.getElementById('sort-status'),
+      dialog: document.getElementById('session-dialog'),
+      sessionInput: document.getElementById('poesessid-input'),
+    };
+
+    let lastData = null;
+    let selectedTabs = null; // Set<string> once initialized
+    let activeCategory = 'All';
+    let pollTimer = null;
+    let promptedOnce = false;
+
+    function roundDisplay(v) {
+      const a = Math.abs(v);
+      if (a < 10) return Number(v.toFixed(1)).toString();
+      return Math.round(v).toLocaleString();
+    }
+
+    function fmtValue(core, divRate, unit) {
+      if (divRate && Math.abs(core) >= divRate * 0.95) {
+        return `${roundDisplay(core / divRate)} div`;
+      }
+      return `${roundDisplay(core)} ${unit}`;
+    }
+
+    function fmtSigned(core, divRate, unit) {
+      const sign = core > 0.05 ? '+' : core < -0.05 ? '-' : '';
+      return `${sign}${fmtValue(Math.abs(core), divRate, unit)}`;
+    }
+
+    function fmtAgo(unixSec) {
+      if (!unixSec) return 'never synced';
+      const diff = Math.round(unixSec - Date.now() / 1000);
+      const abs = Math.abs(diff);
+      if (abs < 60) return relTime.format(diff, 'second');
+      if (abs < 3600) return relTime.format(Math.round(diff / 60), 'minute');
+      if (abs < 86400) return relTime.format(Math.round(diff / 3600), 'hour');
+      return relTime.format(Math.round(diff / 86400), 'day');
+    }
+
+    // --- Accessible Tabs ---
+    const tabs = [...document.querySelectorAll('[role="tab"]')];
+    const panels = tabs.map((t) => document.getElementById(t.id.replace('tab-', 'panel-')));
+
+    function selectTab(selected, moveFocus = false) {
+      tabs.forEach((tab, i) => {
+        const active = tab === selected;
+        tab.setAttribute('aria-selected', String(active));
+        tab.tabIndex = active ? 0 : -1;
+        const panel = panels[i];
+        if (active) {
+          panel.removeAttribute('hidden');
+          panel.tabIndex = 0;
+        } else {
+          panel.setAttribute('hidden', 'until-found');
+          panel.removeAttribute('tabindex');
+        }
+      });
+      if (moveFocus) selected.focus();
+    }
+
+    tabs.forEach((tab, i) => {
+      tab.addEventListener('click', () => selectTab(tab));
+      tab.addEventListener('keydown', (e) => {
+        let next = null;
+        if (e.key === 'ArrowRight') next = tabs[(i + 1) % tabs.length];
+        else if (e.key === 'ArrowLeft') next = tabs[(i - 1 + tabs.length) % tabs.length];
+        else if (e.key === 'Home') next = tabs[0];
+        else if (e.key === 'End') next = tabs[tabs.length - 1];
+        if (next) { e.preventDefault(); selectTab(next, true); }
+      });
+    });
+
+    panels.forEach((panel, i) => {
+      panel.addEventListener('beforematch', () => selectTab(tabs[i]));
+    });
+
+    // --- Sortable Tables ---
+    function sortTable(table, button) {
+      const th = button.closest('th');
+      const tbody = table.tBodies[0];
+      const nextDir = th.getAttribute('aria-sort') === 'ascending' ? 'descending' : 'ascending';
+      for (const h of table.tHead.rows[0].cells) h.removeAttribute('aria-sort');
+      th.setAttribute('aria-sort', nextDir);
+
+      const idx = th.cellIndex;
+      const type = th.dataset.type || 'text';
+      const factor = nextDir === 'ascending' ? 1 : -1;
+      const keyed = [...tbody.rows].map((row) => {
+        const cell = row.cells[idx];
+        const raw = cell.dataset.value ?? cell.textContent.trim();
+        return { row, val: type === 'number' ? Number(raw) : raw };
+      });
+      keyed.sort((a, b) =>
+        factor * (type === 'number' ? a.val - b.val : collator.compare(a.val, b.val))
+      );
+      for (const { row } of keyed) {
+        if (typeof tbody.moveBefore === 'function') tbody.moveBefore(row, null);
+        else tbody.appendChild(row);
+      }
+      els.sortStatus.textContent = `Sorted by ${button.textContent.trim()}, ${nextDir}, ${keyed.length} rows`;
+    }
+
+    const supportsCommand = 'commandForElement' in HTMLButtonElement.prototype;
+    for (const table of document.querySelectorAll('table')) {
+      table.addEventListener('command', (e) => {
+        if (e.command === '--sort') sortTable(table, e.source);
+      });
+      if (!supportsCommand) {
+        for (const btn of table.tHead.querySelectorAll('button[command="--sort"]')) {
+          btn.addEventListener('click', () => sortTable(table, btn));
+        }
+      }
+    }
+
+    // --- Dialog fallbacks ---
+    if (!supportsCommand) {
+      els.sessionBtn.addEventListener('click', () => els.dialog.showModal());
+    }
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      const outside = (e, d) => {
+        const r = d.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      let downOutside = false;
+      els.dialog.addEventListener('pointerdown', (e) => { downOutside = outside(e, els.dialog); });
+      els.dialog.addEventListener('pointerup', (e) => { if (downOutside && outside(e, els.dialog)) els.dialog.close(); });
+    }
+
+    els.dialog.addEventListener('close', async () => {
+      const action = els.dialog.returnValue;
+      els.dialog.returnValue = '';
+      const val = els.sessionInput.value.trim();
+      els.sessionInput.value = '';
+      if (action === 'save' && val) {
+        await postJson('/api/session', { poesessid: val });
+        await refresh();
+      }
+    });
+
+    function cell(tag, text, opts = {}) {
+      const el = document.createElement(tag);
+      el.textContent = text;
+      if (opts.cls) el.className = opts.cls;
+      if (opts.val !== undefined) el.dataset.value = String(opts.val);
+      if (opts.label) el.dataset.label = opts.label;
+      return el;
+    }
+
+    function renderSidebarTabs(tabsData, divRate, unit) {
+      if (selectedTabs === null && tabsData.length > 0) {
+        selectedTabs = new Set(tabsData.map((t) => t.name));
+      }
+      els.sidebarTabs.replaceChildren();
+      for (const t of tabsData) {
+        const li = document.createElement('li');
+        li.className = 'tab-item';
+        const label = document.createElement('label');
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = selectedTabs ? selectedTabs.has(t.name) : true;
+        cb.addEventListener('change', () => {
+          if (!selectedTabs) selectedTabs = new Set(tabsData.map((x) => x.name));
+          if (cb.checked) selectedTabs.add(t.name);
+          else selectedTabs.delete(t.name);
+          renderFilteredView();
+        });
+        const name = document.createElement('span');
+        name.className = 'tab-name';
+        name.textContent = t.name;
+        const val = document.createElement('span');
+        val.className = 'tab-val';
+        val.textContent = fmtValue(t.total_core, divRate, unit);
+        label.append(cb, name, val);
+        li.appendChild(label);
+        els.sidebarTabs.appendChild(li);
+      }
+    }
+
+    function renderChart(snapshots, unit) {
+      els.chartBox.replaceChildren();
+      if (snapshots.length < 2) {
+        els.chartCard.hidden = true;
+        return;
+      }
+      els.chartCard.hidden = false;
+      const vals = snapshots.map((s) => s.divine_rate ? s.total_core / s.divine_rate : s.total_core);
+      const min = Math.min(...vals), max = Math.max(...vals);
+      const span = max - min || 1;
+      const useDiv = Boolean(snapshots[snapshots.length - 1].divine_rate);
+      const suffix = useDiv ? 'div' : unit;
+      els.chartRange.textContent = `${roundDisplay(min)} – ${roundDisplay(max)} ${suffix} (${snapshots.length} snapshots)`;
+
+      const w = 900, h = 110, pad = 12;
+      const pts = vals.map((v, i) => {
+        const x = pad + (i / (vals.length - 1)) * (w - pad * 2);
+        const y = h - pad - ((v - min) / span) * (h - pad * 2);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(' ');
+
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      svg.setAttribute('role', 'img');
+      svg.setAttribute('aria-label', 'Net worth trend over time');
+      const poly = document.createElementNS(ns, 'polyline');
+      poly.setAttribute('fill', 'none');
+      poly.setAttribute('stroke', 'var(--accent)');
+      poly.setAttribute('stroke-width', '2.5');
+      poly.setAttribute('stroke-linejoin', 'round');
+      poly.setAttribute('points', pts);
+      svg.appendChild(poly);
+      els.chartBox.appendChild(svg);
+    }
+
+    function renderFilteredView() {
+      if (!lastData || !lastData.summary) return;
+      const s = lastData.summary;
+      const unit = s.core_unit || 'ex';
+      const divRate = s.divine_rate;
+      const minCore = Math.max(0, Number(els.minValue.value) || 0);
+      const query = els.filter.value.trim().toLowerCase();
+
+      const tabEntries = (lastData.entries || []).filter((e) => !selectedTabs || selectedTabs.has(e.tab));
+
+      // Aggregate across selected tabs by (name, category)
+      const byItem = new Map();
+      const byCat = new Map();
+      for (const e of tabEntries) {
+        const key = `${e.name}\0${e.category}`;
+        let it = byItem.get(key);
+        if (!it) {
+          it = { name: e.name, category: e.category, quantity: 0, unitCore: e.unitCore, totalCore: 0, tabs: new Map() };
+          byItem.set(key, it);
+        }
+        it.quantity += e.quantity;
+        it.totalCore += e.totalCore;
+        it.tabs.set(e.tab, (it.tabs.get(e.tab) || 0) + e.quantity);
+
+        let c = byCat.get(e.category);
+        if (!c) { c = { name: e.category, count: 0, totalCore: 0 }; byCat.set(e.category, c); }
+        c.count += 1;
+        c.totalCore += e.totalCore;
+      }
+
+      const allItems = [...byItem.values()].sort((a, b) => b.totalCore - a.totalCore || collator.compare(a.name, b.name));
+      const totalCore = allItems.reduce((acc, it) => acc + it.totalCore, 0);
+
+      // Update KPI totals for the selected tabs
+      els.kpiTotal.textContent = fmtValue(totalCore, divRate, unit);
+      const primaryDiv = divRate && Math.abs(totalCore) >= divRate * 0.95;
+      els.kpiSecondary.textContent = primaryDiv
+        ? `${roundDisplay(totalCore)} ${unit}`
+        : (divRate ? `${roundDisplay(totalCore / divRate)} div` : '');
+
+      const selectedTabCount = selectedTabs ? selectedTabs.size : s.tab_count;
+      els.kpiItems.textContent = `${allItems.length} types`;
+      els.kpiSynced.textContent = `${selectedTabCount}/${s.tab_count} tabs · ${fmtAgo(lastData.lastSync)}`;
+
+      // Category pills
+      const cats = [...byCat.values()].sort((a, b) => b.totalCore - a.totalCore);
+      if (activeCategory !== 'All' && !byCat.has(activeCategory)) activeCategory = 'All';
+      els.catPills.replaceChildren();
+      for (const catName of ['All', ...cats.map((c) => c.name)]) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'cat-pill';
+        b.setAttribute('aria-pressed', String(activeCategory === catName));
+        b.textContent = catName;
+        b.addEventListener('click', () => {
+          activeCategory = catName;
+          renderFilteredView();
+        });
+        els.catPills.appendChild(b);
+      }
+
+      // Items table
+      const filtered = allItems.filter((it) => {
+        if (it.totalCore < minCore) return false;
+        if (activeCategory !== 'All' && it.category !== activeCategory) return false;
+        if (query && !`${it.name} ${it.category} ${[...it.tabs.keys()].join(' ')}`.toLowerCase().includes(query)) return false;
+        return true;
+      });
+
+      const itemBody = document.querySelector('#tbl-items tbody');
+      itemBody.replaceChildren();
+      document.getElementById('empty-items').hidden = filtered.length > 0;
+      for (const it of filtered) {
+        const tabPairs = [...it.tabs.entries()].sort((a, b) => b[1] - a[1]);
+        const tabLabel = tabPairs.length > 1 ? `${tabPairs[0][0]} (+${tabPairs.length - 1})` : (tabPairs[0]?.[0] || '');
+        const share = totalCore > 0 ? (it.totalCore / totalCore) * 100 : 0;
+        const tr = document.createElement('tr');
+        tr.append(
+          cell('th', it.name),
+          cell('td', it.category, { cls: 'muted', label: 'Category' }),
+          cell('td', tabLabel, { cls: 'muted', label: 'Tab' }),
+          cell('td', it.quantity.toLocaleString(), { cls: 'num', val: it.quantity, label: 'Qty' }),
+          cell('td', fmtValue(it.unitCore, divRate, unit), { cls: 'num muted', val: it.unitCore, label: 'Unit' }),
+          cell('td', fmtValue(it.totalCore, divRate, unit), { cls: 'num val', val: it.totalCore, label: 'Total' }),
+          cell('td', `${share.toFixed(1)}%`, { cls: 'num muted', val: share, label: 'Share' }),
+        );
+        itemBody.appendChild(tr);
+      }
+
+      // Categories table
+      const catBody = document.querySelector('#tbl-cats tbody');
+      catBody.replaceChildren();
+      document.getElementById('empty-cats').hidden = cats.length > 0;
+      for (const c of cats) {
+        const share = totalCore > 0 ? (c.totalCore / totalCore) * 100 : 0;
+        const tr = document.createElement('tr');
+        tr.append(
+          cell('th', c.name),
+          cell('td', String(c.count), { cls: 'num', val: c.count, label: 'Items' }),
+          cell('td', fmtValue(c.totalCore, divRate, unit), { cls: 'num val', val: c.totalCore, label: 'Total' }),
+          cell('td', `${share.toFixed(1)}%`, { cls: 'num muted', val: share, label: 'Share' }),
+        );
+        catBody.appendChild(tr);
+      }
+    }
+
+    function render(data) {
+      lastData = data;
+      const league = data.league || 'PoE 2';
+      const acc = data.account || 'unconfigured';
+      els.leagueMeta.textContent = `${league} · ${acc}`;
+
+      els.syncBtn.disabled = data.syncing;
+      els.fullSyncBtn.disabled = data.syncing;
+      els.syncBtn.textContent = data.syncing ? 'Syncing…' : 'Sync';
+      els.sessionBtn.classList.toggle('warn', !data.hasSession || data.authError);
+
+      if (data.error) {
+        els.banner.hidden = false;
+        els.banner.className = 'banner err';
+        els.banner.textContent = data.error;
+      } else if (data.status) {
+        els.banner.hidden = false;
+        els.banner.className = data.authError ? 'banner err' : (data.incomplete ? 'banner warn' : 'banner');
+        els.banner.textContent = data.status;
+      } else if (!data.hasSession) {
+        els.banner.hidden = false;
+        els.banner.className = 'banner warn';
+        els.banner.textContent = 'Set your POESESSID cookie so GGG allows whole-stash trade searches.';
+      } else {
+        els.banner.hidden = true;
+      }
+
+      if (data.summary) {
+        const s = data.summary;
+        const unit = s.core_unit || 'ex';
+        const divRate = s.divine_rate;
+        els.minUnit.textContent = unit;
+        els.kpiDiv.textContent = divRate ? `${roundDisplay(divRate)} ${unit}` : '—';
+
+        if (s.delta) {
+          els.kpiDelta.textContent = fmtSigned(s.delta.delta_core, divRate, unit);
+          els.kpiDelta.className = `stat-med ${s.delta.delta_core > 0.05 ? 'pos' : s.delta.delta_core < -0.05 ? 'neg' : ''}`;
+          els.kpiRate.textContent = s.delta.per_hour_core != null
+            ? `${fmtSigned(s.delta.per_hour_core, divRate, unit)}/h`
+            : 'since previous sync';
+        } else {
+          els.kpiDelta.textContent = '—';
+          els.kpiDelta.className = 'stat-med';
+          els.kpiRate.textContent = 'needs 2+ snapshots';
+        }
+
+        renderSidebarTabs(s.tabs, divRate, unit);
+        renderChart(data.snapshots || [], unit);
+        renderFilteredView();
+
+        // Snapshots table
+        const histBody = document.querySelector('#tbl-history tbody');
+        histBody.replaceChildren();
+        const snaps = data.snapshots || [];
+        document.getElementById('empty-history').hidden = snaps.length > 0;
+        for (const snap of [...snaps].reverse()) {
+          const tr = document.createElement('tr');
+          const date = new Date(snap.timestamp * 1000).toLocaleString();
+          tr.append(
+            cell('th', `${date} (${fmtAgo(snap.timestamp)})`, { val: snap.timestamp }),
+            cell('td', String(snap.item_count), { cls: 'num', val: snap.item_count, label: 'Items' }),
+            cell('td', String(snap.tab_count), { cls: 'num', val: snap.tab_count, label: 'Tabs' }),
+            cell('td', fmtValue(snap.total_core, snap.divine_rate, unit), { cls: 'num val', val: snap.total_core, label: 'Net Worth' }),
+          );
+          histBody.appendChild(tr);
+        }
+      }
+
+      if ((!data.hasSession || data.authError) && !promptedOnce && !els.dialog.open) {
+        promptedOnce = true;
+        els.dialog.showModal();
+      }
+
+      clearTimeout(pollTimer);
+      if (data.syncing) pollTimer = setTimeout(refresh, 1000);
+    }
+
+    async function postJson(url, body) {
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      return resp.json();
+    }
+
+    async function refresh() {
+      try {
+        const resp = await fetch('/api/stash');
+        render(await resp.json());
+      } catch (err) {
+        els.banner.hidden = false;
+        els.banner.className = 'banner err';
+        els.banner.textContent = `Cannot reach gold daemon: ${err.message}`;
+      }
+    }
+
+    els.tabsAll.addEventListener('click', () => {
+      if (!lastData?.summary) return;
+      selectedTabs = new Set(lastData.summary.tabs.map((t) => t.name));
+      renderSidebarTabs(lastData.summary.tabs, lastData.summary.divine_rate, lastData.summary.core_unit || 'ex');
+      renderFilteredView();
+    });
+    els.tabsNone.addEventListener('click', () => {
+      if (!lastData?.summary) return;
+      selectedTabs = new Set();
+      renderSidebarTabs(lastData.summary.tabs, lastData.summary.divine_rate, lastData.summary.core_unit || 'ex');
+      renderFilteredView();
+    });
+    els.filter.addEventListener('input', renderFilteredView);
+    els.minValue.addEventListener('input', renderFilteredView);
+    els.syncBtn.addEventListener('click', async () => { await postJson('/api/sync', { full: false }); await refresh(); });
+    els.fullSyncBtn.addEventListener('click', async () => { await postJson('/api/sync', { full: true }); await refresh(); });
+
+    refresh();
+  </script>
+</body>
+</html>

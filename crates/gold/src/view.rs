@@ -18,43 +18,12 @@ pub struct Placement {
     pub y: i32,
 }
 
-/// What `show` sends: a plain message, a price-check session, or a stash valuation view.
+/// What `show` sends: a plain message or the overlay of a session.
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum View {
     Error(ErrorView),
     Session(Box<SessionView>),
-    Stash(Box<StashView>),
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StashView {
-    pub kind: &'static str,
-    pub epoch: u64,
-    pub title: String,
-    pub subtitle: String,
-    pub total: String,
-    pub secondary_total: String,
-    pub delta: String,
-    pub meta: String,
-    pub status: String,
-    pub syncing: bool,
-    pub needs_session: bool,
-    pub mode: &'static str,
-    pub rows: Vec<StashRowView>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-    #[serde(flatten)]
-    pub place: Placement,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StashRowView {
-    pub label: String,
-    pub detail: String,
-    pub value: String,
 }
 
 #[derive(Debug, Serialize)]

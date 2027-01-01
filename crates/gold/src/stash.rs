@@ -1,10 +1,5 @@
-//! `PoE` 2 stash valuation: CLI (`gold stash ...`) and overlay (`gold ctl stash`).
-use crate::app::App;
+//! `PoE` 2 stash valuation CLI (`gold stash ...`) and shared sync helpers.
 use crate::config::{self, Config};
-use crate::flow;
-use crate::hypr;
-use crate::ui::{Action, Ui};
-use crate::view::{self, Placement, StashRowView, StashView, View};
 use anyhow::{anyhow, bail, Context, Result};
 use gold_core::leagues;
 use gold_core::price_check::ninja::{display_rounding, NinjaDb};
@@ -14,59 +9,22 @@ use gold_core::stash::{
     cache_slug, format_elapsed, format_signed_value, format_value, now_unix, summarize, StashState, StashSummary,
 };
 use gold_core::Game;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum StashMode {
-    #[default]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Section {
     Tabs,
     Categories,
     Items,
 }
 
-impl StashMode {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Tabs => "tabs",
-            Self::Categories => "categories",
-            Self::Items => "items",
-        }
-    }
-
-    fn parse(s: &str) -> Option<Self> {
-        match s {
-            "tabs" => Some(Self::Tabs),
-            "categories" => Some(Self::Categories),
-            "items" => Some(Self::Items),
-            _ => None,
-        }
-    }
-}
-
-pub struct StashSession {
-    pub epoch: u64,
-    pub league: String,
-    pub account: String,
-    pub cache_path: PathBuf,
-    pub state: StashState,
-    pub ninja: Option<Result<Arc<NinjaDb>, String>>,
-    pub mode: StashMode,
-    pub status: String,
-    pub syncing: bool,
-    pub sync_gen: u64,
-    pub prompt_session: bool,
-    pub note: Option<String>,
-    pub place: Placement,
-}
-
-fn cache_path(league: &str, account: &str) -> Result<PathBuf> {
+pub fn cache_path(league: &str, account: &str) -> Result<PathBuf> {
     let dir = config::stash_state_dir().ok_or_else(|| anyhow!("no HOME or XDG_STATE_HOME"))?;
     Ok(dir.join(cache_slug(league, account)))
 }
 
-fn format_progress(p: &SyncProgress) -> String {
+pub fn format_progress(p: &SyncProgress) -> String {
     match p.phase {
         SyncPhase::Searching => format!(
             "Searching {} ({} searches, {} found)...",
@@ -81,6 +39,58 @@ fn format_progress(p: &SyncProgress) -> String {
             || "Rate limited; partial progress saved".into(),
             |s| format!("Rate limited; retry in {s}s (partial progress saved)"),
         ),
+    }
+}
+
+pub fn finish_sync(
+    outcome: Result<SyncOutcome>,
+    mut state: StashState,
+    path: &Path,
+    ninja: Option<&NinjaDb>,
+) -> (Option<StashState>, String) {
+    match outcome {
+        Ok(SyncOutcome::Completed {
+            searches_done,
+            discovered,
+            cached_hits,
+            fetched,
+            removed,
+            truncated,
+        }) => {
+            if !truncated {
+                if let Some(db) = ninja {
+                    let now = now_unix();
+                    let summary = summarize(&state, db, now);
+                    state.record_snapshot(&summary, now);
+                }
+            }
+            let save_err = state.save(path).err().map(|e| format!("{e:#}"));
+            let msg = if truncated {
+                format!("Partial sync: {discovered} items ({searches_done} searches) — hit search cap")
+            } else {
+                format!("Synced {discovered} items (+{fetched} new, {cached_hits} cached, -{removed} removed)")
+            };
+            (
+                Some(state),
+                save_err.map_or(msg, |e| format!("Synced (save failed: {e})")),
+            )
+        }
+        Ok(SyncOutcome::RateLimited {
+            retry_after_secs,
+            message,
+            ..
+        }) => {
+            let save_note = match state.save(path) {
+                Ok(()) => "partial progress saved".into(),
+                Err(e) => format!("save failed: {e:#}"),
+            };
+            let msg = retry_after_secs.map_or_else(
+                || format!("Rate limited ({message}); {save_note}"),
+                |secs| format!("Rate limited; retry in {secs}s ({save_note})"),
+            );
+            (Some(state), msg)
+        }
+        Err(e) => (None, format!("Sync failed: {e:#}")),
     }
 }
 
@@ -112,15 +122,11 @@ fn format_secondary(summary: &StashSummary) -> String {
     }
 }
 
-// ---------------------------------------------------------------------------
-// CLI: `gold stash [sync|show|history] [flags]`
-// ---------------------------------------------------------------------------
-
 struct CliOpts {
     subcmd: &'static str,
     full: bool,
     json_out: bool,
-    sections: Vec<StashMode>,
+    sections: Vec<Section>,
     limit: usize,
 }
 
@@ -143,9 +149,9 @@ fn parse_cli(args: &[String]) -> Result<CliOpts> {
         match flags.get(i).map(String::as_str) {
             Some("--full") => opts.full = true,
             Some("--json") => opts.json_out = true,
-            Some("--tabs") => opts.sections.push(StashMode::Tabs),
-            Some("--categories") => opts.sections.push(StashMode::Categories),
-            Some("--items") => opts.sections.push(StashMode::Items),
+            Some("--tabs") => opts.sections.push(Section::Tabs),
+            Some("--categories") => opts.sections.push(Section::Categories),
+            Some("--items") => opts.sections.push(Section::Items),
             Some("--limit") => {
                 i += 1;
                 opts.limit = flags
@@ -154,13 +160,15 @@ fn parse_cli(args: &[String]) -> Result<CliOpts> {
                     .parse()
                     .context("invalid --limit")?;
             }
-            Some(other) => bail!("unknown flag: {other}\nusage: gold stash [sync|show|history] [--full] [--tabs] [--categories] [--items] [--limit N] [--json]"),
+            Some(other) => bail!(
+                "unknown flag: {other}\nusage: gold stash [sync|show|history] [--full] [--tabs] [--categories] [--items] [--limit N] [--json]"
+            ),
             None => break,
         }
         i += 1;
     }
     if opts.sections.is_empty() {
-        opts.sections = vec![StashMode::Tabs, StashMode::Items];
+        opts.sections = vec![Section::Tabs, Section::Items];
     }
     Ok(opts)
 }
@@ -242,9 +250,9 @@ pub async fn cli(args: &[String]) -> Result<()> {
         print_summary(
             &state,
             &summary,
-            opts.sections.contains(&StashMode::Tabs),
-            opts.sections.contains(&StashMode::Categories),
-            opts.sections.contains(&StashMode::Items),
+            opts.sections.contains(&Section::Tabs),
+            opts.sections.contains(&Section::Categories),
+            opts.sections.contains(&Section::Items),
             opts.limit,
         );
     }
@@ -336,377 +344,4 @@ fn print_history(state: &StashState, core_currency: &str) {
         );
         prev = Some(snap.total_core);
     }
-}
-
-// ---------------------------------------------------------------------------
-// Daemon / Overlay: `gold ctl stash`
-// ---------------------------------------------------------------------------
-
-fn update<R>(app: &App, epoch: u64, f: impl FnOnce(&mut StashSession) -> R) -> Option<R> {
-    let mut guard = app.stash.lock();
-    guard.as_mut().filter(|s| s.epoch == epoch).map(f)
-}
-
-fn show(app: &App, ui: &Ui, epoch: u64) {
-    let guard = app.stash.lock();
-    if let Some(s) = guard.as_ref().filter(|s| s.epoch == epoch && app.is_current(epoch)) {
-        ui.show(&render_view(s));
-    }
-}
-
-pub async fn open_overlay(app: &Arc<App>, ui: &Ui, force: bool) -> Result<()> {
-    if ui.clients() == 0 {
-        bail!("no overlay connected (is the Quickshell overlay running?)");
-    }
-    if !force && hypr::active_game().await?.is_none() {
-        bail!("Path of Exile is not the focused window");
-    }
-    let place = flow::placement().await?;
-    let epoch = app.next_epoch();
-
-    let Some(account) = app.account_name().map(str::to_string) else {
-        let _guard = app.stash.lock();
-        if app.is_current(epoch) {
-            ui.show(&view::error_view(
-                &place,
-                "Account name not configured",
-                vec![
-                    "Set account_name = \"Name#1234\" in ~/.config/gold/config.toml".into(),
-                    "Also set poesessid = \"...\" if GGG requires login for stash searches.".into(),
-                ],
-            ));
-        }
-        return Ok(());
-    };
-
-    let league = match app.league(Game::Poe2).await {
-        Ok(l) => l,
-        Err(e) => {
-            let _guard = app.stash.lock();
-            if app.is_current(epoch) {
-                ui.show(&view::error_view(
-                    &place,
-                    "PoE 2 league unavailable",
-                    vec![format!("{e:#}")],
-                ));
-            }
-            return Ok(());
-        }
-    };
-
-    let path = cache_path(&league, &account)?;
-    let state = StashState::load_or_new(&path, &league, &account);
-    let is_empty = state.items.is_empty();
-    let has_sess = app.has_poesessid();
-    let note = (!has_sess).then(|| "Paste POESESSID below so GGG allows whole-stash searches.".into());
-
-    {
-        let mut guard = app.stash.lock();
-        if !app.is_current(epoch) {
-            return Ok(());
-        }
-        *guard = Some(StashSession {
-            epoch,
-            league,
-            account,
-            cache_path: path,
-            state,
-            ninja: None,
-            mode: StashMode::Tabs,
-            status: if is_empty && has_sess {
-                "Starting initial sync...".into()
-            } else if is_empty {
-                "Waiting for POESESSID".into()
-            } else {
-                "Loaded cached stash".into()
-            },
-            syncing: false,
-            sync_gen: 0,
-            prompt_session: !has_sess,
-            note,
-            place,
-        });
-    }
-    show(app, ui, epoch);
-
-    // Fetch poe.ninja prices in the background.
-    let (a, u) = (app.clone(), ui.clone());
-    tokio::spawn(async move {
-        let ninja = a.ninja(Game::Poe2).await.map_err(|e| format!("{e:#}"));
-        update(&a, epoch, |s| s.ninja = Some(ninja));
-        show(&a, &u, epoch);
-    });
-
-    if is_empty && has_sess {
-        start_sync(app, ui, epoch, false);
-    }
-    Ok(())
-}
-
-fn finish_sync(
-    outcome: Result<SyncOutcome>,
-    mut state: StashState,
-    path: &std::path::Path,
-    ninja: Option<&NinjaDb>,
-) -> (Option<StashState>, String) {
-    match outcome {
-        Ok(SyncOutcome::Completed {
-            searches_done,
-            discovered,
-            cached_hits,
-            fetched,
-            removed,
-            truncated,
-        }) => {
-            if !truncated {
-                if let Some(db) = ninja {
-                    let now = now_unix();
-                    let summary = summarize(&state, db, now);
-                    state.record_snapshot(&summary, now);
-                }
-            }
-            let save_err = state.save(path).err().map(|e| format!("{e:#}"));
-            let msg = if truncated {
-                format!("Partial sync: {discovered} items ({searches_done} searches) — hit search cap")
-            } else {
-                format!("Synced {discovered} items (+{fetched} new, {cached_hits} cached, -{removed} removed)")
-            };
-            (
-                Some(state),
-                save_err.map_or(msg, |e| format!("Synced (save failed: {e})")),
-            )
-        }
-        Ok(SyncOutcome::RateLimited {
-            retry_after_secs,
-            message,
-            ..
-        }) => {
-            let save_note = match state.save(path) {
-                Ok(()) => "partial progress saved".into(),
-                Err(e) => format!("save failed: {e:#}"),
-            };
-            let msg = retry_after_secs.map_or_else(
-                || format!("Rate limited ({message}); {save_note}"),
-                |secs| format!("Rate limited; retry in {secs}s ({save_note})"),
-            );
-            (Some(state), msg)
-        }
-        Err(e) => (None, format!("Sync failed: {e:#}")),
-    }
-}
-
-fn start_sync(app: &Arc<App>, ui: &Ui, epoch: u64, full: bool) {
-    let snapshot = {
-        let mut guard = app.stash.lock();
-        let Some(s) = guard.as_mut().filter(|s| s.epoch == epoch) else {
-            return;
-        };
-        if s.syncing {
-            return;
-        }
-        s.syncing = true;
-        s.sync_gen += 1;
-        s.status = "Starting sync...".into();
-        let snap = (
-            s.league.clone(),
-            s.account.clone(),
-            s.cache_path.clone(),
-            s.state.clone(),
-            s.sync_gen,
-        );
-        drop(guard);
-        snap
-    };
-    show(app, ui, epoch);
-
-    let (app, ui) = (app.clone(), ui.clone());
-    tokio::spawn(async move {
-        let (league, account, path, mut state, generation) = snapshot;
-        let trade = match app.game(Game::Poe2) {
-            Ok(g) => &g.trade,
-            Err(e) => {
-                update(&app, epoch, |s| {
-                    if s.sync_gen == generation {
-                        s.syncing = false;
-                        s.status = format!("Error: {e:#}");
-                    }
-                });
-                show(&app, &ui, epoch);
-                return;
-            }
-        };
-
-        let opts = SyncOptions {
-            full,
-            ..SyncOptions::default()
-        };
-        let outcome = sync_stash(trade, &league, &account, &mut state, opts, |progress, partial_state| {
-            update(&app, epoch, |s| {
-                if s.sync_gen == generation {
-                    s.status = format_progress(progress);
-                    s.state = partial_state.clone();
-                }
-            });
-            show(&app, &ui, epoch);
-        })
-        .await;
-
-        let ninja = app.ninja(Game::Poe2).await.ok();
-        let (new_state, status) = finish_sync(outcome, state, &path, ninja.as_deref());
-        let auth_error = status.contains("401")
-            || status.contains("403")
-            || status.to_lowercase().contains("unauthorized")
-            || status.to_lowercase().contains("logged in");
-        update(&app, epoch, |s| {
-            if s.sync_gen == generation {
-                s.syncing = false;
-                if let Some(st) = new_state {
-                    s.state = st;
-                }
-                if auth_error {
-                    s.prompt_session = true;
-                }
-                s.status = status;
-            }
-        });
-        show(&app, &ui, epoch);
-    });
-}
-
-/// Handles stash-specific overlay actions. Returns `true` if handled.
-pub fn handle_action(app: &Arc<App>, ui: &Ui, action: &Action) -> bool {
-    match action {
-        Action::StashSync { epoch, full } => {
-            if app.is_current(*epoch) && app.stash.lock().as_ref().is_some_and(|s| s.epoch == *epoch) {
-                start_sync(app, ui, *epoch, *full);
-            }
-            true
-        }
-        Action::StashMode { epoch, mode } => {
-            if app.is_current(*epoch) {
-                if let Some(parsed) = StashMode::parse(mode) {
-                    update(app, *epoch, |s| s.mode = parsed);
-                    show(app, ui, *epoch);
-                }
-            }
-            true
-        }
-        Action::StashPromptSession { epoch } => {
-            if app.is_current(*epoch) {
-                update(app, *epoch, |s| s.prompt_session = !s.prompt_session);
-                show(app, ui, *epoch);
-            }
-            true
-        }
-        Action::StashSetSession { epoch, poesessid } => {
-            if app.is_current(*epoch) {
-                match app.update_poesessid(poesessid) {
-                    Ok(()) => {
-                        update(app, *epoch, |s| {
-                            s.prompt_session = false;
-                            s.note = None;
-                            s.status = "Saved POESESSID".into();
-                        });
-                        show(app, ui, *epoch);
-                        start_sync(app, ui, *epoch, false);
-                    }
-                    Err(e) => {
-                        update(app, *epoch, |s| s.status = format!("Invalid POESESSID: {e:#}"));
-                        show(app, ui, *epoch);
-                    }
-                }
-            }
-            true
-        }
-        _ => false,
-    }
-}
-
-pub fn render_view(s: &StashSession) -> View {
-    let title = format!("PoE 2 Stash — {}", s.league);
-    let subtitle = s.account.clone();
-
-    let (total, secondary_total, delta, meta, rows) = match &s.ninja {
-        None => (
-            "Loading prices...".into(),
-            String::new(),
-            String::new(),
-            format!("{} cached listings", s.state.items.len()),
-            Vec::new(),
-        ),
-        Some(Err(e)) => (
-            "poe.ninja unavailable".into(),
-            String::new(),
-            String::new(),
-            e.clone(),
-            Vec::new(),
-        ),
-        Some(Ok(ninja)) => {
-            let summary = summarize(&s.state, ninja, now_unix());
-            let total = format_value(summary.total_core, summary.divine_rate, summary.core_unit);
-            let secondary = format_secondary(&summary);
-            let delta = format_delta(&summary);
-            let synced = s.state.last_sync.map_or_else(
-                || "not synced yet".into(),
-                |ts| format!("synced {} ago", format_elapsed(now_unix() - ts)),
-            );
-            let partial = if s.state.incomplete { " · partial" } else { "" };
-            let meta = format!(
-                "{} items ({} priced) · {} tabs · {synced}{partial}",
-                summary.item_count, summary.priced_count, summary.tab_count
-            );
-
-            let rows = match s.mode {
-                StashMode::Tabs => summary
-                    .tabs
-                    .iter()
-                    .take(25)
-                    .map(|t| StashRowView {
-                        label: t.name.clone(),
-                        detail: format!("{} items", t.item_count),
-                        value: format_value(t.total_core, summary.divine_rate, summary.core_unit),
-                    })
-                    .collect(),
-                StashMode::Categories => summary
-                    .categories
-                    .iter()
-                    .take(25)
-                    .map(|c| StashRowView {
-                        label: c.name.clone(),
-                        detail: format!("{} items", c.item_count),
-                        value: format_value(c.total_core, summary.divine_rate, summary.core_unit),
-                    })
-                    .collect(),
-                StashMode::Items => summary
-                    .items
-                    .iter()
-                    .take(40)
-                    .map(|it| StashRowView {
-                        label: format!("{} × {}", it.name, it.quantity),
-                        detail: it.tab.clone(),
-                        value: format_value(it.total_core, summary.divine_rate, summary.core_unit),
-                    })
-                    .collect(),
-            };
-            (total, secondary, delta, meta, rows)
-        }
-    };
-
-    View::Stash(Box::new(StashView {
-        kind: "stash",
-        epoch: s.epoch,
-        title,
-        subtitle,
-        total,
-        secondary_total,
-        delta,
-        meta,
-        status: s.status.clone(),
-        syncing: s.syncing,
-        needs_session: s.prompt_session,
-        mode: s.mode.as_str(),
-        rows,
-        note: s.note.clone(),
-        place: s.place.clone(),
-    }))
 }

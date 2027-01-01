@@ -9,6 +9,7 @@ mod session;
 mod stash;
 mod ui;
 mod view;
+mod web;
 
 use anyhow::{bail, Result};
 use app::App;
@@ -55,7 +56,7 @@ async fn main() -> Result<()> {
         Some("ctl") => {
             let cmd: Vec<String> = args.collect();
             if cmd.is_empty() {
-                bail!("usage: gold ctl <price-check|stash|close|status>");
+                bail!("usage: gold ctl <price-check|close|status>");
             }
             let mut s = match connect_dev().await {
                 Some(s) => s,
@@ -152,6 +153,14 @@ async fn daemon() -> Result<()> {
     }
     let app = Arc::new(App::new(config::Config::load())?);
     let ui = ui::Ui::start(&runtime_dir()?.join("ui.sock"))?;
+    let web_port = if std::env::var_os("GOLD_DEV").is_some() {
+        4790
+    } else {
+        4789
+    };
+    if let Err(e) = web::start(app.clone(), web_port).await {
+        eprintln!("warning: stash web UI failed to start on 127.0.0.1:{web_port}: {e:#}");
+    }
 
     let path = runtime_dir()?.join("ctl.sock");
     remove_stale(&path);
@@ -195,7 +204,7 @@ async fn daemon() -> Result<()> {
             let (r, mut w) = stream.into_split();
             let mut line = String::new();
             if BufReader::new(r).read_line(&mut line).await.is_ok() {
-                let reply = match handle(&app, &ui, line.trim()).await {
+                let reply = match handle(&app, &ui, web_port, line.trim()).await {
                     Ok(s) => s,
                     Err(e) => format!("error: {e:#}"),
                 };
@@ -207,18 +216,19 @@ async fn daemon() -> Result<()> {
     }
 }
 
-async fn handle(app: &Arc<App>, ui: &ui::Ui, cmd: &str) -> Result<String> {
+async fn handle(app: &Arc<App>, ui: &ui::Ui, web_port: u16, cmd: &str) -> Result<String> {
     match cmd {
         "price-check" => {
             Box::pin(flow::price_check(app, ui)).await?;
             Ok("ok".into())
         }
         "stash" => {
-            Box::pin(stash::open_overlay(app, ui, false)).await?;
-            Ok("ok".into())
-        }
-        "stash --force" => {
-            Box::pin(stash::open_overlay(app, ui, true)).await?;
+            if hypr::active_game().await?.is_none() {
+                bail!("Path of Exile is not the focused window");
+            }
+            std::process::Command::new("xdg-open")
+                .arg(format!("http://127.0.0.1:{web_port}"))
+                .spawn()?;
             Ok("ok".into())
         }
         "close" => {
