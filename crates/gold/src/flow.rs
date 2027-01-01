@@ -307,6 +307,7 @@ fn apply_trade_filter(f: &mut ItemFilters, key: TradeKey) -> bool {
         },
         TradeKey::ItemLevel => f.item_level.as_mut().map(|l| l.disabled = !l.disabled).is_some(),
         TradeKey::Quality => f.quality.as_mut().map(|q| q.disabled = !q.disabled).is_some(),
+        TradeKey::RuneSockets => f.rune_sockets.as_mut().map(|s| s.disabled = !s.disabled).is_some(),
         TradeKey::GemSockets => f.gem_sockets.as_mut().map(|s| s.disabled = !s.disabled).is_some(),
         TradeKey::AnyBase => f
             .search_relaxed
@@ -547,5 +548,29 @@ mod tests {
         assert!(filters.gem_sockets.as_ref().unwrap().disabled);
         assert!(apply_trade_filter(&mut filters, TradeKey::GemSockets));
         assert!(!filters.gem_sockets.as_ref().unwrap().disabled);
+    }
+
+    #[test]
+    fn rune_sockets_trade_key_toggles_filter() {
+        let data = GameData::load_for(
+            Game::Poe2,
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
+            None,
+        )
+        .unwrap();
+        let opts = PresetOptions {
+            league: "Conquerors of Wraeclast".into(),
+            currency: None,
+            collapse_listings: "api",
+            activate_stock_filter: false,
+        };
+        let text = "Item Class: Foci\nRarity: Normal\nExceptional Tasalian Focus\n--------\nSockets: S S \n--------\nItem Level: 81\n";
+        let item = parse_clipboard(&data, text).unwrap();
+        let mut filters = create_presets(&data, &item, &opts).unwrap().presets.remove(0).filters;
+        assert!(!filters.rune_sockets.as_ref().unwrap().disabled);
+        assert!(apply_trade_filter(&mut filters, TradeKey::RuneSockets));
+        assert!(filters.rune_sockets.as_ref().unwrap().disabled);
+        assert!(apply_trade_filter(&mut filters, TradeKey::RuneSockets));
+        assert!(!filters.rune_sockets.as_ref().unwrap().disabled);
     }
 }

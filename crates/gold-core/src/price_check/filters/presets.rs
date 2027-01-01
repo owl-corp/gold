@@ -1,5 +1,5 @@
 //! Which filter presets an item gets.
-use super::item_filters::{create_filters, CreateOptions};
+use super::item_filters::{create_filters, has_extra_rune_sockets, CreateOptions};
 use super::stat_filters::{create_exact_stat_filters, create_mercenary_filters, init_ui_mod_filters, Mode};
 use super::{ItemFilters, StatFilter};
 use crate::data::GameData;
@@ -169,6 +169,7 @@ pub fn create_presets(data: &GameData, item: &ParsedItem, opts: &PresetOptions) 
     let has_crafting_value = item.origin.is_synthesised
         || item.mod_marks.is_fractured
         || !item.influences.is_empty()
+        || has_extra_rune_sockets(item)
         || cat == Some(ClusterJewel)
         || (cat == Some(Jewel) && item.rarity == Some(ItemRarity::Magic))
         || (!matches!(cat, Some(Jewel | AbyssJewel)) && item.item_level.is_some_and(|l| l >= 82));

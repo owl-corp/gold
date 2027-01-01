@@ -204,7 +204,7 @@ pub fn render(s: &Session) -> View {
     } else {
         (
             item.info.name.clone(),
-            item.unique_base.as_ref().map(|b| b.name.clone()).unwrap_or_default(),
+            item.unique_base.as_ref().map_or_default(|b| b.name.clone()),
         )
     };
 
@@ -298,6 +298,13 @@ fn trade_filters_view(s: &Session) -> Option<TradeFiltersView> {
             on: !q.disabled,
         });
     }
+    if let Some(s) = &f.rune_sockets {
+        toggles.push(TradeToggle {
+            key: TradeKey::RuneSockets,
+            text: format!("sockets ≥ {}", s.value),
+            on: !s.disabled,
+        });
+    }
     if let Some(s) = &f.gem_sockets {
         toggles.push(TradeToggle {
             key: TradeKey::GemSockets,
@@ -330,38 +337,36 @@ fn candidate_views(s: &Session) -> Vec<Candidate> {
 
 /// The stat filter rows of the active preset.
 fn filter_views(s: &Session) -> Vec<FilterView> {
-    s.preset()
-        .map(|p| {
-            p.stats
-                .iter()
-                .enumerate()
-                // hidden filters that are switched on still shape the search, so they stay visible
-                .filter(|(_, f)| s.show_hidden || f.hidden.is_none() || !f.disabled)
-                .map(|(index, f)| {
-                    let value = f.roll.as_ref().map(|r| r.value);
-                    let text = value.map_or_else(
-                        || f.text.clone(),
-                        |v| {
-                            f.text.replace(
-                                '#',
-                                &display_rounding(round_roll(v, f.roll.as_ref().is_some_and(|r| r.dp)), false),
-                            )
-                        },
-                    );
-                    FilterView {
-                        index,
-                        text,
-                        tag: f.tag,
-                        on: !f.disabled,
-                        not: f.not.unwrap_or(false),
-                        min: f.roll.as_ref().and_then(|r| r.min),
-                        max: f.roll.as_ref().and_then(|r| r.max),
-                        editable: f.roll.is_some(),
-                    }
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    s.preset().map_or_default(|p| {
+        p.stats
+            .iter()
+            .enumerate()
+            // hidden filters that are switched on still shape the search, so they stay visible
+            .filter(|(_, f)| s.show_hidden || f.hidden.is_none() || !f.disabled)
+            .map(|(index, f)| {
+                let value = f.roll.as_ref().map(|r| r.value);
+                let text = value.map_or_else(
+                    || f.text.clone(),
+                    |v| {
+                        f.text.replace(
+                            '#',
+                            &display_rounding(round_roll(v, f.roll.as_ref().is_some_and(|r| r.dp)), false),
+                        )
+                    },
+                );
+                FilterView {
+                    index,
+                    text,
+                    tag: f.tag,
+                    on: !f.disabled,
+                    not: f.not.unwrap_or(false),
+                    min: f.roll.as_ref().and_then(|r| r.min),
+                    max: f.roll.as_ref().and_then(|r| r.max),
+                    editable: f.roll.is_some(),
+                }
+            })
+            .collect()
+    })
 }
 
 /// The trade search state as the overlay shows it.
@@ -958,6 +963,62 @@ mod tests {
                 .unwrap()
                 .iter()
                 .find(|t| t["key"] == "gemSockets")
+                .unwrap();
+            assert_eq!(toggle["text"], label);
+            assert_eq!(toggle["on"], on);
+        }
+    }
+
+    #[test]
+    fn poe2_equipment_shows_rune_sockets_toggle() {
+        use gold_core::price_check::filters::presets::{create_presets, PresetOptions};
+        let data = GameData::load_for(
+            gold_core::Game::Poe2,
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
+            None,
+        )
+        .unwrap();
+        let opts = PresetOptions {
+            league: "Conquerors of Wraeclast".into(),
+            currency: None,
+            collapse_listings: "api",
+            activate_stock_filter: false,
+        };
+        for (name, sockets_line, label, on) in [
+            ("Tasalian Focus", "Sockets: S \n", "sockets ≥ 1", false),
+            ("Exceptional Tasalian Focus", "Sockets: S S \n", "sockets ≥ 2", true),
+        ] {
+            let text = format!(
+                "Item Class: Foci\nRarity: Normal\n{name}\n--------\nEnergy Shield: 91\n--------\n\
+                 {sockets_line}--------\nItem Level: 81\n"
+            );
+            let item = parse_clipboard(&data, &text).unwrap();
+            let presets = create_presets(&data, &item, &opts).unwrap().presets;
+            let v = serde_json::to_value(render(&Session {
+                epoch: 1,
+                game: gold_core::Game::Poe2,
+                item,
+                place: Placement {
+                    screen: "DP-1".into(),
+                    x: 0,
+                    y: 0,
+                },
+                presets,
+                active: 0,
+                ninja: None,
+                search: SearchState::Idle,
+                search_gen: 0,
+                note: None,
+                show_hidden: false,
+                fetching_more: false,
+                candidates: vec![],
+            }))
+            .unwrap();
+            let toggle = v["tradeFilters"]["toggles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["key"] == "runeSockets")
                 .unwrap();
             assert_eq!(toggle["text"], label);
             assert_eq!(toggle["on"], on);

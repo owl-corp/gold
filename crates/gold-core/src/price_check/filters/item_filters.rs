@@ -61,6 +61,28 @@ const fn has_quality(c: ItemCategory) -> bool {
         || matches!(c, ItemCategory::Flask | ItemCategory::Tincture | ItemCategory::Map)
 }
 
+/// Normal max augment sockets craftable with Artificer's Orbs in `PoE` 2.
+/// Anything above this came from an Exceptional base or corruption and adds value.
+const fn normal_max_rune_sockets(c: ItemCategory) -> i64 {
+    use ItemCategory::{
+        BodyArmour, Bow, Crossbow, Staff, Talisman, TwoHandedAxe, TwoHandedMace, TwoHandedSword, Warstaff,
+    };
+    match c {
+        BodyArmour | Bow | Crossbow | TwoHandedAxe | TwoHandedMace | TwoHandedSword | Staff | Warstaff | Talisman => 2,
+        c if is_jewellery(c) => 0,
+        _ => 1,
+    }
+}
+
+/// Whether a `PoE` 2 item has more augment sockets than Artificer's Orbs can add.
+#[must_use]
+pub fn has_extra_rune_sockets(item: &ParsedItem) -> bool {
+    let Some(rune) = item.sockets.as_ref().and_then(|s| s.rune) else {
+        return false;
+    };
+    cat(item).is_some_and(|c| rune > normal_max_rune_sockets(c))
+}
+
 fn exact_search(info: &BaseType, opts: &CreateOptions) -> Search {
     Search {
         base_type: Some(info.name.clone()),
@@ -272,7 +294,7 @@ fn apply_quality_corruption_rarity(
         filters.linked_sockets = Some(FilterNumeric::new(linked, false));
     }
     if let Some(rune) = item.sockets.as_ref().and_then(|s| s.rune).filter(|&n| n > 0) {
-        filters.rune_sockets = Some(FilterNumeric::new(rune, true));
+        filters.rune_sockets = Some(FilterNumeric::new(rune, !has_extra_rune_sockets(item)));
     }
 
     let for_adorned_jewel = item.rarity == Some(ItemRarity::Magic)

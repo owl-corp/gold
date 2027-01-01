@@ -721,6 +721,89 @@ Corrupted
 }
 
 #[test]
+fn poe2_exceptional_focus_enables_rune_sockets_filter() {
+    let data = poe2_data();
+    let text = "\
+Item Class: Foci
+Rarity: Normal
+Exceptional Tasalian Focus
+--------
+Energy Shield: 91
+--------
+Requires: Level 80, 101 (augmented) Int
+--------
+Sockets: S S 
+--------
+Item Level: 81
+";
+    let item = parse_clipboard(&data, text).unwrap();
+    assert_eq!(item.rarity, Some(ItemRarity::Normal));
+    assert_eq!(item.category, Some(Category::Known(ItemCategory::Focus)));
+    assert_eq!(item.info.ref_name, "Tasalian Focus");
+    assert_eq!(item.armour.es, Some(91));
+    assert_eq!(item.item_level, Some(81));
+    assert_eq!(item.sockets.as_ref().and_then(|s| s.rune), Some(2));
+    assert!(item.unknown_modifiers.is_empty(), "{:?}", item.unknown_modifiers);
+
+    let presets = create_presets(&data, &item, &opts()).unwrap();
+    let active = presets.presets.iter().find(|p| p.id == presets.active).unwrap();
+    let req = serde_json::to_value(create_trade_request(&data, &active.filters, &active.stats).unwrap()).unwrap();
+    assert_eq!(req["query"]["type"], "Tasalian Focus");
+    assert_eq!(
+        req["query"]["filters"]["type_filters"]["filters"]["rarity"]["option"],
+        "normal"
+    );
+    assert_eq!(req["query"]["filters"]["type_filters"]["filters"]["ilvl"]["min"], 81);
+    assert_eq!(
+        req["query"]["filters"]["equipment_filters"]["filters"]["rune_sockets"]["min"],
+        2
+    );
+}
+
+#[test]
+fn poe2_rune_sockets_only_enabled_above_normal_cap() {
+    let data = poe2_data();
+    let normal_focus = "\
+Item Class: Foci
+Rarity: Normal
+Tasalian Focus
+--------
+Energy Shield: 91
+--------
+Sockets: S 
+--------
+Item Level: 81
+";
+    let item = parse_clipboard(&data, normal_focus).unwrap();
+    let presets = create_presets(&data, &item, &opts()).unwrap();
+    let active = presets.presets.iter().find(|p| p.id == presets.active).unwrap();
+    assert!(active.filters.rune_sockets.as_ref().unwrap().disabled);
+    let req = serde_json::to_value(create_trade_request(&data, &active.filters, &active.stats).unwrap()).unwrap();
+    assert!(req["query"]["filters"].get("equipment_filters").is_none());
+
+    let three_socket_armour = "\
+Item Class: Body Armours
+Rarity: Normal
+Exceptional Vile Robe
+--------
+Energy Shield: 193
+--------
+Sockets: S S S 
+--------
+Item Level: 82
+";
+    let item = parse_clipboard(&data, three_socket_armour).unwrap();
+    let presets = create_presets(&data, &item, &opts()).unwrap();
+    let active = presets.presets.iter().find(|p| p.id == presets.active).unwrap();
+    assert!(!active.filters.rune_sockets.as_ref().unwrap().disabled);
+    let req = serde_json::to_value(create_trade_request(&data, &active.filters, &active.stats).unwrap()).unwrap();
+    assert_eq!(
+        req["query"]["filters"]["equipment_filters"]["filters"]["rune_sockets"]["min"],
+        3
+    );
+}
+
+#[test]
 fn poe2_items_ndjson_has_no_unnamed_or_broken_uniques() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/poe2/en/items.ndjson");
     let content = std::fs::read_to_string(&path).unwrap();
