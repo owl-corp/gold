@@ -289,11 +289,12 @@ async fn build_stash_response(web: &WebState) -> ApiStashResponse {
             let summary = summarize(&state, &ninja, now_unix());
             let mut by_key: HashMap<(String, &'static str, String), (u64, f64, f64)> = HashMap::new();
             for item in state.items.values() {
-                let (Some(unit), category) = price_item(item, &ninja) else {
+                let val = price_item(item, &ninja);
+                let Some(unit) = val.unit_core else {
                     continue;
                 };
                 let entry = by_key
-                    .entry((item.display_name().to_string(), category, item.tab.clone()))
+                    .entry((val.row_name(item).to_string(), val.category, item.tab.clone()))
                     .or_insert((0, unit, 0.0));
                 entry.0 += item.stack_size;
                 entry.2 = unit.mul_add(item.stack_size as f64, entry.2);

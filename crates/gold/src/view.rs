@@ -1293,4 +1293,57 @@ mod tests {
         assert_eq!(groups[1].rows[0].amount.as_deref(), Some("12"));
         assert_eq!(groups[1].rows[0].unit, Some("div"));
     }
+
+    #[test]
+    fn poe2_overlay_prices_tablets_by_rarity() {
+        let data = GameData::load_for(
+            Game::Poe2,
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
+            None,
+        )
+        .unwrap();
+        let currency = exchange_json(200.0, 20.0, &[("Exalted Orb", 0.005)]);
+        let tablets = br#"{
+          "lines": [
+            {"name": "Overseer Tablet", "baseType": "Overseer Tablet", "variant": "Normal", "detailsId": "overseer-tablet-overseer-tablet-normal", "primaryValue": 2.9},
+            {"name": "Overseer Tablet", "baseType": "Overseer Tablet", "variant": "Magic", "detailsId": "overseer-tablet-overseer-tablet-magic", "primaryValue": 0.08},
+            {"name": "Overseer Tablet", "baseType": "Overseer Tablet", "variant": "Rare", "detailsId": "overseer-tablet-overseer-tablet-rare", "primaryValue": 0.03}
+          ]
+        }"#
+        .to_vec();
+        let db = poe2_db(None, &[(0, currency), (23, tablets)]);
+
+        let check = |text: &str| {
+            let item = parse_clipboard(&data, text).unwrap();
+            ninja_price(&item, &db)
+        };
+
+        let normal = check("Item Class: Tablet\nRarity: Normal\nOverseer Tablet\n--------\nItem Level: 80\n");
+        assert_eq!(normal.amount.as_deref(), Some("2\u{200A}.\u{200A}9"));
+        assert_eq!(normal.unit, Some("div"));
+        assert!(normal
+            .url
+            .as_deref()
+            .unwrap()
+            .ends_with("/precursor-tablets/overseer-tablet-overseer-tablet-normal"));
+
+        let magic = check("Item Class: Tablet\nRarity: Magic\nOverseer Tablet\n--------\nItem Level: 80\n");
+        assert_eq!(magic.amount.as_deref(), Some("16"));
+        assert_eq!(magic.unit, Some("ex"));
+        assert!(magic
+            .url
+            .as_deref()
+            .unwrap()
+            .ends_with("/precursor-tablets/overseer-tablet-overseer-tablet-magic"));
+
+        let rare =
+            check("Item Class: Tablet\nRarity: Rare\nBlighted Sigil\nOverseer Tablet\n--------\nItem Level: 80\n");
+        assert_eq!(rare.amount.as_deref(), Some("6"));
+        assert_eq!(rare.unit, Some("ex"));
+        assert!(rare
+            .url
+            .as_deref()
+            .unwrap()
+            .ends_with("/precursor-tablets/overseer-tablet-overseer-tablet-rare"));
+    }
 }

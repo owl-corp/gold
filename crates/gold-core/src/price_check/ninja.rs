@@ -174,6 +174,8 @@ struct Poe2StashLine {
     name: String,
     #[serde(rename = "baseType", default)]
     base_type: Option<String>,
+    #[serde(default)]
+    variant: Option<String>,
     #[serde(rename = "detailsId", default)]
     details_id: Option<String>,
     #[serde(rename = "primaryValue")]
@@ -337,10 +339,11 @@ impl NinjaDb {
                     .iter()
                     .map(|l| DenseInfo {
                         name: l.name.clone(),
-                        // Non-unique stash overviews (e.g. PrecursorTablets) are looked up with variant: None.
-                        variant: (ns == "UNIQUE")
-                            .then(|| l.base_type.clone().filter(|b| !b.is_empty()))
-                            .flatten(),
+                        variant: if ns == "UNIQUE" {
+                            l.base_type.clone().filter(|b| !b.is_empty())
+                        } else {
+                            l.variant.clone().filter(|v| !v.is_empty())
+                        },
                         chaos: l.primary_value * multiplier,
                         graph: l.sparkline.as_ref().map_or_default(|s| s.data.clone()),
                         details_id: l.details_id.clone(),
@@ -777,7 +780,11 @@ mod tests {
           "lines": [{"name": "Melting Maelstrom", "baseType": "Ultimate Mana Flask", "detailsId": "melting-maelstrom", "primaryValue": 2.0}]
         }"#;
         let tablets = br#"{
-          "lines": [{"name": "Breach Tablet", "baseType": "Breach Tablet", "detailsId": "breach-tablet", "primaryValue": 0.5}]
+          "lines": [
+            {"name": "Overseer Tablet", "baseType": "Overseer Tablet", "variant": "Normal", "detailsId": "overseer-tablet-overseer-tablet-normal", "primaryValue": 2.9},
+            {"name": "Overseer Tablet", "baseType": "Overseer Tablet", "variant": "Magic", "detailsId": "overseer-tablet-overseer-tablet-magic", "primaryValue": 0.08},
+            {"name": "Overseer Tablet", "baseType": "Overseer Tablet", "variant": "Rare", "detailsId": "overseer-tablet-overseer-tablet-rare", "primaryValue": 0.03}
+          ]
         }"#;
 
         let mut raw: Vec<Option<Vec<u8>>> = vec![None; POE2_OVERVIEWS.len()];
@@ -806,11 +813,19 @@ mod tests {
             Some("unique-flasks")
         );
 
-        // PrecursorTablets stores variant: None despite baseType in JSON.
-        let tablet = db.find("ITEM", "Breach Tablet", None).unwrap();
-        assert!((tablet.info.chaos - 100.0).abs() < 1e-6);
-        assert!(db.find("ITEM", "Breach Tablet", Some("Breach Tablet")).is_none());
-        assert_eq!(db.section_url("ITEM", "Breach Tablet", None), Some("precursor-tablets"));
+        // PrecursorTablets preserves rarity variants from JSON instead of collapsing them.
+        let normal = db.find("ITEM", "Overseer Tablet", Some("Normal")).unwrap();
+        assert!((normal.info.chaos - 580.0).abs() < 1e-6);
+        let magic = db.find("ITEM", "Overseer Tablet", Some("Magic")).unwrap();
+        assert!((magic.info.chaos - 16.0).abs() < 1e-6);
+        let rare = db.find("ITEM", "Overseer Tablet", Some("Rare")).unwrap();
+        assert!((rare.info.chaos - 6.0).abs() < 1e-6);
+        assert!(db.find("ITEM", "Overseer Tablet", None).is_none());
+        assert!(db.find("ITEM", "Overseer Tablet", Some("Overseer Tablet")).is_none());
+        assert_eq!(
+            db.section_url("ITEM", "Overseer Tablet", Some("Magic")),
+            Some("precursor-tablets")
+        );
     }
 
     #[test]

@@ -67,6 +67,19 @@ pub fn get_details_id_for(item: &ParsedItem, game: Game) -> Option<DetailsId> {
     if item.rarity == Some(ItemRarity::Unique) {
         return for_unique_item(item, game);
     }
+    if game == Game::Poe2 && is(&item.category, ItemCategory::Tablet) {
+        let rarity = match item.rarity {
+            Some(ItemRarity::Normal) => Some("Normal".to_string()),
+            Some(ItemRarity::Magic) => Some("Magic".to_string()),
+            Some(ItemRarity::Rare) => Some("Rare".to_string()),
+            _ => None,
+        };
+        return Some(DetailsId {
+            ns: item.info.namespace.clone(),
+            name: item.info.ref_name.clone(),
+            variant: rarity,
+        });
+    }
     if is_valuable_basetype(item) {
         return for_basetype(item);
     }
@@ -418,6 +431,55 @@ mod tests {
                 relic_id.variant.as_deref()
             ),
             ("UNIQUE", "The Last Flame", Some("Incense Relic"))
+        );
+
+        let normal_tablet = parse_clipboard(
+            &poe2,
+            "Item Class: Tablet\nRarity: Normal\nOverseer Tablet\n--------\nItem Level: 80\n",
+        )
+        .unwrap();
+        let normal_id = get_details_id_for(&normal_tablet, Game::Poe2).unwrap();
+        assert_eq!(
+            (
+                normal_id.ns.as_str(),
+                normal_id.name.as_str(),
+                normal_id.variant.as_deref()
+            ),
+            ("ITEM", "Overseer Tablet", Some("Normal"))
+        );
+
+        let magic_tablet = parse_clipboard(
+            &poe2,
+            "Item Class: Tablet\nRarity: Magic\nOverseer Tablet\n--------\nItem Level: 80\n",
+        )
+        .unwrap();
+        let magic_id = get_details_id_for(&magic_tablet, Game::Poe2).unwrap();
+        assert_eq!(magic_id.variant.as_deref(), Some("Magic"));
+
+        let rare_tablet = parse_clipboard(
+            &poe2,
+            "Item Class: Tablet\nRarity: Rare\nBlighted Sigil\nOverseer Tablet\n--------\nItem Level: 80\n",
+        )
+        .unwrap();
+        let rare_id = get_details_id_for(&rare_tablet, Game::Poe2).unwrap();
+        assert_eq!(
+            (rare_id.ns.as_str(), rare_id.name.as_str(), rare_id.variant.as_deref()),
+            ("ITEM", "Overseer Tablet", Some("Rare"))
+        );
+
+        let unique_tablet = parse_clipboard(
+            &poe2,
+            "Item Class: Tablet\nRarity: Unique\nSeason of the Hunt\nOverseer Tablet\n--------\nItem Level: 80\n",
+        )
+        .unwrap();
+        let unique_id = get_details_id_for(&unique_tablet, Game::Poe2).unwrap();
+        assert_eq!(
+            (
+                unique_id.ns.as_str(),
+                unique_id.name.as_str(),
+                unique_id.variant.as_deref()
+            ),
+            ("UNIQUE", "Season of the Hunt", Some("Overseer Tablet"))
         );
     }
 }

@@ -205,15 +205,36 @@ pub struct StashSummary {
     pub delta: Option<DeltaSummary>,
 }
 
+/// Valuation result for one stash item.
+#[derive(Clone, Debug)]
+pub struct ItemValuation {
+    pub unit_core: Option<f64>,
+    pub category: &'static str,
+    /// Overrides `StashItem::display_name` when poe.ninja keys the item by rarity.
+    pub label: Option<String>,
+}
+
+impl ItemValuation {
+    /// Display name for aggregated rows.
+    #[must_use]
+    pub fn row_name<'a>(&'a self, item: &'a StashItem) -> &'a str {
+        self.label.as_deref().unwrap_or_else(|| item.display_name())
+    }
+}
+
 /// Looks up one item's unit price (in `ninja.core_unit()`) and display category.
 #[must_use]
-pub fn price_item(item: &StashItem, ninja: &NinjaDb) -> (Option<f64>, &'static str) {
+pub fn price_item(item: &StashItem, ninja: &NinjaDb) -> ItemValuation {
     // Unique (frameType 3) or Foil Unique (frameType 9)
     if matches!(item.frame_type, 3 | 9) && !item.name.is_empty() {
         let found = ninja
             .find("UNIQUE", &item.name, Some(&item.base_type))
             .or_else(|| ninja.find("UNIQUE", &item.name, None));
-        return (found.map(|p| p.info.chaos), "Uniques");
+        return ItemValuation {
+            unit_core: found.map(|p| p.info.chaos),
+            category: "Uniques",
+            label: None,
+        };
     }
 
     // Skill / Support Gems (frameType 4)
@@ -222,17 +243,41 @@ pub fn price_item(item: &StashItem, ninja: &NinjaDb) -> (Option<f64>, &'static s
             .find("GEM", &item.base_type, None)
             .or_else(|| ninja.find("ITEM", &item.base_type, None))
             .or_else(|| ninja.find("GEM", &item.type_line, None));
-        return (found.map(|p| p.info.chaos), "Gems");
+        return ItemValuation {
+            unit_core: found.map(|p| p.info.chaos),
+            category: "Gems",
+            label: None,
+        };
     }
 
     // Currency, fragments, runes, soul cores, omens, essences, tablets, uncut gems, etc.
+    let rarity_variant = match item.frame_type {
+        0 => Some("Normal"),
+        1 => Some("Magic"),
+        2 => Some("Rare"),
+        _ => None,
+    };
     for candidate in [item.base_type.as_str(), item.type_line.as_str()] {
         if candidate.is_empty() {
             continue;
         }
+        if let Some(variant) = rarity_variant {
+            if let Some(price) = ninja.find("ITEM", candidate, Some(variant)) {
+                let section = ninja.section_url("ITEM", candidate, Some(variant));
+                return ItemValuation {
+                    unit_core: Some(price.info.chaos),
+                    category: section_category(section),
+                    label: Some(format!("{candidate} ({variant})")),
+                };
+            }
+        }
         if let Some(price) = ninja.find("ITEM", candidate, None) {
             let section = ninja.section_url("ITEM", candidate, None);
-            return (Some(price.info.chaos), section_category(section));
+            return ItemValuation {
+                unit_core: Some(price.info.chaos),
+                category: section_category(section),
+                label: None,
+            };
         }
     }
 
@@ -245,7 +290,11 @@ pub fn price_item(item: &StashItem, ninja: &NinjaDb) -> (Option<f64>, &'static s
         0..=2 => "Gear",
         _ => "Other",
     };
-    (None, category)
+    ItemValuation {
+        unit_core: None,
+        category,
+        label: None,
+    }
 }
 
 fn section_category(section: Option<&str>) -> &'static str {
@@ -302,7 +351,9 @@ pub fn summarize(state: &StashState, ninja: &NinjaDb, now_unix: i64) -> StashSum
     let mut by_item: HashMap<(String, &'static str), ItemAgg> = HashMap::new();
 
     for item in state.items.values() {
-        let (unit, category) = price_item(item, ninja);
+        let val = price_item(item, ninja);
+        let unit = val.unit_core;
+        let category = val.category;
         let value = unit.map_or(0.0, |u| u * item.stack_size as f64);
         let is_priced = unit.is_some();
 
@@ -324,7 +375,7 @@ pub fn summarize(state: &StashState, ninja: &NinjaDb, now_unix: i64) -> StashSum
 
         if let Some(u) = unit {
             let entry = by_item
-                .entry((item.display_name().to_string(), category))
+                .entry((val.row_name(item).to_string(), category))
                 .or_insert_with(|| ItemAgg {
                     quantity: 0,
                     unit_core: u,
@@ -501,10 +552,65 @@ mod tests {
             {"name": "Melting Maelstrom", "baseType": "Ultimate Mana Flask", "detailsId": "melting-maelstrom", "primaryValue": 2.5}
           ]
         }"#;
+        let tablets = br#"{
+          "lines": [
+            {"name": "Overseer Tablet", "baseType": "Overseer Tablet", "variant": "Normal", "detailsId": "overseer-tablet-overseer-tablet-normal", "primaryValue": 2.9},
+            {"name": "Overseer Tablet", "baseType": "Overseer Tablet", "variant": "Magic", "detailsId": "overseer-tablet-overseer-tablet-magic", "primaryValue": 0.08},
+            {"name": "Overseer Tablet", "baseType": "Overseer Tablet", "variant": "Rare", "detailsId": "overseer-tablet-overseer-tablet-rare", "primaryValue": 0.03}
+          ]
+        }"#;
         let mut raw: Vec<Option<Vec<u8>>> = vec![None; 24];
         raw[0] = Some(cx.to_vec()); // Currency
         raw[18] = Some(uniques.to_vec()); // UniqueFlasks
+        raw[23] = Some(tablets.to_vec()); // PrecursorTablets
         NinjaDb::from_poe2_overviews("Standard", None, &raw).unwrap()
+    }
+
+    #[test]
+    fn tablets_are_priced_and_grouped_by_rarity() {
+        let ninja = sample_ninja();
+        let raw_items = [
+            serde_json::json!({
+                "id": "t1",
+                "listing": { "indexed": "2027-01-01T00:00:00Z", "stash": { "name": "Tablets" }, "fee": null },
+                "item": { "name": "", "baseType": "Overseer Tablet", "typeLine": "Overseer Tablet", "frameType": 0, "ilvl": 80 }
+            }),
+            serde_json::json!({
+                "id": "t2",
+                "listing": { "indexed": "2027-01-01T00:00:00Z", "stash": { "name": "Tablets" }, "fee": null },
+                "item": { "name": "", "baseType": "Overseer Tablet", "typeLine": "Bountiful Overseer Tablet of the Shrine", "frameType": 1, "ilvl": 80 }
+            }),
+            serde_json::json!({
+                "id": "t3",
+                "listing": { "indexed": "2027-01-01T00:00:00Z", "stash": { "name": "Tablets" }, "fee": null },
+                "item": { "name": "Blighted Sigil", "baseType": "Overseer Tablet", "typeLine": "Overseer Tablet", "frameType": 2, "ilvl": 80 }
+            }),
+            serde_json::json!({
+                "id": "t4",
+                "listing": { "indexed": "2027-01-01T00:00:00Z", "stash": { "name": "Tablets" }, "fee": null },
+                "item": { "name": "Ruin Mark", "baseType": "Overseer Tablet", "typeLine": "Overseer Tablet", "frameType": 2, "ilvl": 80 }
+            }),
+        ];
+
+        let mut state = StashState::new("Standard", "Exile#1");
+        for raw in &raw_items {
+            let item = parse_fetched_listing(raw).unwrap();
+            state.items.insert(item.id.clone(), item);
+        }
+
+        let summary = summarize(&state, &ninja, 4600);
+        // 2.9 * 200 (580) + 0.08 * 200 (16) + 2 * 0.03 * 200 (12) = 608 ex
+        assert!((summary.total_core - 608.0).abs() < 1e-6);
+        assert_eq!(summary.items.len(), 3);
+        assert_eq!(summary.items[0].name, "Overseer Tablet (Normal)");
+        assert_eq!(summary.items[0].quantity, 1);
+        assert!((summary.items[0].unit_core - 580.0).abs() < 1e-6);
+        assert_eq!(summary.items[1].name, "Overseer Tablet (Magic)");
+        assert_eq!(summary.items[1].quantity, 1);
+        assert!((summary.items[1].unit_core - 16.0).abs() < 1e-6);
+        assert_eq!(summary.items[2].name, "Overseer Tablet (Rare)");
+        assert_eq!(summary.items[2].quantity, 2);
+        assert!((summary.items[2].total_core - 12.0).abs() < 1e-6);
     }
 
     #[test]
