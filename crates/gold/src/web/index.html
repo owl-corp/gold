@@ -525,6 +525,31 @@
 
     .dialog-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
 
+    .help-popover[popover] {
+      margin: auto;
+      max-inline-size: min(400px, calc(100vw - 2rem));
+      padding: 1rem 1.15rem;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
+      font-size: 0.86rem;
+    }
+
+    .help-popover h2 { margin: 0 0 0.5rem; font-size: 0.96rem; }
+    .help-popover dl { margin: 0; display: grid; gap: 0.55rem; }
+    .help-popover dt { font-weight: 700; color: var(--text); }
+    .help-popover dd { margin: 0.15rem 0 0; color: var(--muted); }
+
+    .sidebar-foot {
+      margin-block-start: auto;
+      padding-block-start: 0.75rem;
+      border-block-start: 1px solid var(--border);
+      font-size: 0.76rem;
+      color: var(--muted);
+    }
+
     @container (width < 560px) {
       table { min-inline-size: 0; }
       table, thead, tbody, tr, th, td { display: block; }
@@ -573,6 +598,10 @@
           <input id="min-value" type="number" min="0" step="1" value="0">
         </label>
       </div>
+
+      <div class="sidebar-foot">
+        Auto-sync: every 15m while PoE 2 is open, or every 1h idle.
+      </div>
     </aside>
 
     <main class="workspace">
@@ -601,10 +630,25 @@
         </div>
         <div class="actions">
           <button type="button" id="session-btn" class="btn" command="show-modal" commandfor="session-dialog">POESESSID</button>
-          <button type="button" id="full-sync-btn" class="btn">Full Sync</button>
-          <button type="button" id="sync-btn" class="btn primary">Sync</button>
+          <button type="button" id="full-sync-btn" class="btn" title="Re-fetches every listing from GGG, ignoring the local cache (slower, uses more rate-limit budget)">Full Resync</button>
+          <button type="button" id="sync-btn" class="btn primary" title="Incremental sync: fetches only new or changed listings and removes sold ones (fast)">Sync</button>
+          <button type="button" class="btn" popovertarget="sync-help" aria-label="Explain Sync vs Full Resync">?</button>
         </div>
       </section>
+
+      <div id="sync-help" class="help-popover" popover>
+        <h2>Sync vs Full Resync</h2>
+        <dl>
+          <div>
+            <dt>Sync (incremental)</dt>
+            <dd>Reuses cached items whose listing ID hasn't changed, fetches only new or modified stacks, and removes sold items. Fast and gentle on GGG's rate limits. Also runs automatically every 15m while PoE 2 is open (1h idle).</dd>
+          </div>
+          <div>
+            <dt>Full Resync</dt>
+            <dd>Ignores the local cache and re-fetches every listing from GGG from scratch. Slower and uses more API calls — only needed if cached tab names or item details look stale.</dd>
+          </div>
+        </dl>
+      </div>
 
       <div id="status-banner" class="banner" hidden></div>
 
