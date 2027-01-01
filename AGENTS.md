@@ -11,7 +11,7 @@ Rust tools live in the flake devShell (not on `PATH`); prefix Cargo commands wit
 - Build daemon binary: `nix develop -c cargo build` (`clippy` does not rebuild the binary; build before running the daemon)
 - Package build (runs tests): `nix build .#default` (`flake.nix` uses an explicit `fileset` — `git add` new files and add new top-level dirs to `fileset` if packaged; `reqwest` links system `pkgs.aws-lc` via `pkg-config`)
 - Dev daemon + overlay: `scripts/dev.sh` (`start` / `stop` / `logs`; runs `GOLD_DEV=1`, web UI on `:4790`, and `quickshell/dev/shell.qml` alongside any installed instance)
-- Downstream nixcfg check (after committing and pushing here, from `../nixcfg`): `nix flake update gold && nix build --no-link .#nixosConfigurations.mercury.config.system.build.toplevel` (never switch live system state unless asked)
+- Downstream nixcfg check / deploy prep (after committing and pushing here, from `../nixcfg`): `nix flake update gold && nix build --no-link .#nixosConfigurations.mercury.config.system.build.toplevel` (agent has no `sudo`; pre-build and tell the user to run `system-rebuild`)
 
 ## Layout & Subtree Guides
 
