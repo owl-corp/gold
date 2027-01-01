@@ -266,9 +266,15 @@ Recovery from your Life Flasks cannot be applied to anything other than you — 
     assert_eq!(item.rarity, Some(ItemRarity::Unique));
     assert_eq!(item.info.ref_name, "Reverie");
     assert_eq!(item.category, Some(Category::Known(ItemCategory::BodyArmour)));
+    assert_eq!(item.base_percentile, None);
     assert!(item.unknown_modifiers.is_empty(), "{:?}", item.unknown_modifiers);
 
     let presets = create_presets(&data, &item, &opts()).unwrap();
+    assert!(presets
+        .presets
+        .iter()
+        .flat_map(|p| &p.stats)
+        .all(|s| s.trade_id.first().map(String::as_str) != Some("item.base_percentile")));
     let active = presets.presets.iter().find(|p| p.id == presets.active).unwrap();
     let req = serde_json::to_value(create_trade_request(&data, &active.filters, &active.stats).unwrap()).unwrap();
     assert_eq!(req["query"]["name"], "Reverie");
@@ -793,7 +799,13 @@ Sockets: S S S
 Item Level: 82
 ";
     let item = parse_clipboard(&data, three_socket_armour).unwrap();
+    assert_eq!(item.base_percentile, None);
     let presets = create_presets(&data, &item, &opts()).unwrap();
+    assert!(presets
+        .presets
+        .iter()
+        .flat_map(|p| &p.stats)
+        .all(|s| s.trade_id.first().map(String::as_str) != Some("item.base_percentile")));
     let active = presets.presets.iter().find(|p| p.id == presets.active).unwrap();
     assert!(!active.filters.rune_sockets.as_ref().unwrap().disabled);
     let req = serde_json::to_value(create_trade_request(&data, &active.filters, &active.stats).unwrap()).unwrap();

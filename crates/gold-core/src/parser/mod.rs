@@ -1739,7 +1739,10 @@ fn transform_to_legacy_modifiers(_: &GameData, item: &mut ParsedItem) {
     item.stats_by_type = sum_stats_by_mod_type(&item.new_mods);
 }
 
-fn calc_base_percentile(_: &GameData, item: &mut ParsedItem) -> Result<()> {
+fn calc_base_percentile(d: &GameData, item: &mut ParsedItem) -> Result<()> {
+    if d.game == crate::Game::Poe2 {
+        return Ok(());
+    }
     let info = item
         .unique_base
         .as_ref()

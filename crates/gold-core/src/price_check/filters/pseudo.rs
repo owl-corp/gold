@@ -639,6 +639,9 @@ pub fn filter_equipment_props(ctx: &mut Ctx) -> Result<()> {
 }
 
 pub fn filter_base_percentile(ctx: &mut Ctx) -> Result<()> {
+    if ctx.data.game == Game::Poe2 {
+        return Ok(());
+    }
     if let Some(p) = ctx.item.base_percentile {
         let filter = prop_to_filter(
             ctx,
