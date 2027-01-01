@@ -2,6 +2,7 @@
 use crate::app::App;
 use crate::config::{self, Config};
 use crate::flow;
+use crate::hypr;
 use crate::ui::{Action, Ui};
 use crate::view::{self, Placement, StashRowView, StashView, View};
 use anyhow::{anyhow, bail, Context, Result};
@@ -353,9 +354,12 @@ fn show(app: &App, ui: &Ui, epoch: u64) {
     }
 }
 
-pub async fn open_overlay(app: &Arc<App>, ui: &Ui) -> Result<()> {
+pub async fn open_overlay(app: &Arc<App>, ui: &Ui, force: bool) -> Result<()> {
     if ui.clients() == 0 {
         bail!("no overlay connected (is the Quickshell overlay running?)");
+    }
+    if !force && hypr::active_game().await?.is_none() {
+        bail!("Path of Exile is not the focused window");
     }
     let place = flow::placement().await?;
     let epoch = app.next_epoch();

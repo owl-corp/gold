@@ -214,7 +214,11 @@ async fn handle(app: &Arc<App>, ui: &ui::Ui, cmd: &str) -> Result<String> {
             Ok("ok".into())
         }
         "stash" => {
-            Box::pin(stash::open_overlay(app, ui)).await?;
+            Box::pin(stash::open_overlay(app, ui, false)).await?;
+            Ok("ok".into())
+        }
+        "stash --force" => {
+            Box::pin(stash::open_overlay(app, ui, true)).await?;
             Ok("ok".into())
         }
         "close" => {
