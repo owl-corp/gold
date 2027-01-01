@@ -1,6 +1,6 @@
 # crates/gold/AGENTS.md
 
-Tokio daemon, CLI (`gold ctl`, `gold stash`, `gold data update`), Hyprland/clipboard bridge, and localhost stash web server.
+Tokio daemon, CLI (`gold ctl`, `gold data update`), Hyprland/clipboard bridge, and localhost stash web server.
 
 ## Concurrency & State
 

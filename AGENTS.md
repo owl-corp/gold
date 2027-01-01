@@ -17,7 +17,7 @@ Rust tools live in the flake devShell (not on `PATH`); prefix Cargo commands wit
 
 - `assets/en/` and `assets/poe2/en/`: shipped English game data (`client_strings.json`, `items.ndjson`, `stats.ndjson`) for PoE 1 and PoE 2, read at run time and by tests; `*.index.bin` caches beside them are gitignored. `gold data update` writes `items.extra.ndjson` / `stats.extra.ndjson` under `$XDG_DATA_HOME/gold/data` (appending only, never altering shipped matchers).
 - `crates/gold-core/`: pure logic (parser, filters, pseudo stats, trade client/rate limiter, poe.ninja, PoE 2 stash sync). No UI or compositor code. See `crates/gold-core/AGENTS.md`.
-- `crates/gold/`: tokio daemon, CLI (`gold ctl`, `gold stash`, `gold data update`), Hyprland/clipboard integration, and localhost stash web UI (`127.0.0.1:4789`). See `crates/gold/AGENTS.md`.
+- `crates/gold/`: tokio daemon, CLI (`gold ctl`, `gold data update`), Hyprland/clipboard integration, and localhost stash web UI (`127.0.0.1:4789`). See `crates/gold/AGENTS.md`.
 - `quickshell/`: thin stateless QML overlay (`GoldOverlay.qml`) and dev stubs (`quickshell/dev/`). See `quickshell/AGENTS.md`.
 
 ## Global Boundaries

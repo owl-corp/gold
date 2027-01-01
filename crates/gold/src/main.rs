@@ -56,7 +56,7 @@ async fn main() -> Result<()> {
         Some("ctl") => {
             let cmd: Vec<String> = args.collect();
             if cmd.is_empty() {
-                bail!("usage: gold ctl <price-check|close|status>");
+                bail!("usage: gold ctl <price-check|stash|close|status>");
             }
             let mut s = match connect_dev().await {
                 Some(s) => s,
@@ -68,12 +68,8 @@ async fn main() -> Result<()> {
             print!("{reply}");
             Ok(())
         }
-        Some("stash") => {
-            let rest: Vec<String> = args.collect();
-            stash::cli(&rest).await
-        }
         Some("data") if args.next().as_deref() == Some("update") => update_data().await,
-        _ => bail!("usage: gold <daemon|ctl ...|stash ...|data update>"),
+        _ => bail!("usage: gold <daemon|ctl ...|data update>"),
     }
 }
 
