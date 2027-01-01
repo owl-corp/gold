@@ -10,7 +10,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 const STATE_VERSION: u32 = 1;
-const MAX_SNAPSHOTS: usize = 200;
 
 /// One item listing fetched from `/api/trade2/fetch`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -102,7 +101,7 @@ impl StashState {
         Ok(())
     }
 
-    /// Records a new snapshot, capping history length.
+    /// Records a new snapshot in the full league history.
     pub fn record_snapshot(&mut self, summary: &StashSummary, timestamp: i64) {
         self.snapshots.push(StashSnapshot {
             timestamp,
@@ -112,10 +111,6 @@ impl StashState {
             priced_count: summary.priced_count,
             tab_count: summary.tab_count,
         });
-        if self.snapshots.len() > MAX_SNAPSHOTS {
-            let excess = self.snapshots.len() - MAX_SNAPSHOTS;
-            self.snapshots.drain(..excess);
-        }
     }
 }
 
