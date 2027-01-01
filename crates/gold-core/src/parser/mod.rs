@@ -128,7 +128,6 @@ const PARSERS: &[Parser] = &[
     Plain(parse_vaal_gem),
     Plain(parse_armour),
     Plain(parse_weapon),
-    Plain(parse_spirit),
     Section(parse_accessory),
     Plain(parse_flask),
     Plain(parse_tincture),
@@ -741,19 +740,6 @@ fn parse_waystone(d: &GameData, section: &[&str], item: &mut ParsedItem) -> Sect
     } else {
         Skipped
     }
-}
-
-fn parse_spirit(d: &GameData, section: &[&str], item: &mut ParsedItem) -> SectionResult {
-    if d.game != crate::Game::Poe2 {
-        return ParserSkipped;
-    }
-    for line in section {
-        if let Some(v) = after(line, &d.cs.BASE_SPIRIT) {
-            item.armour.spirit = js::parse_int(v);
-            return Parsed;
-        }
-    }
-    Skipped
 }
 
 fn parse_foil(d: &GameData, section: &[&str], item: &mut ParsedItem) -> SectionResult {

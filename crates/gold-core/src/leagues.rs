@@ -37,7 +37,6 @@ pub async fn load(client: &reqwest::Client) -> Result<Vec<String>> {
     load_for(client, Game::Poe1).await
 }
 
-/// The leagues worth trading in for `game`.
 pub async fn load_for(client: &reqwest::Client, game: Game) -> Result<Vec<String>> {
     match game {
         Game::Poe1 => {

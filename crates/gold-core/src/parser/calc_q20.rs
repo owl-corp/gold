@@ -159,15 +159,20 @@ pub fn calc_prop_percentile(total: f64, bounds: [f64; 2], stats: &QualityStats, 
     Ok(crate::js::min(crate::js::max(result, 0.0), 100.0))
 }
 
+fn matches_ref(stat_ref: &str, refs: &[&str]) -> bool {
+    refs.iter()
+        .any(|&r| r == stat_ref || r.strip_prefix('+') == Some(stat_ref))
+}
+
 fn calc_prop_base(stats: &QualityStats, item: &ParsedItem) -> Result<(StatRoll, StatRoll, Vec<StatSource>)> {
     let mut incr = StatRoll::default();
     let mut flat = StatRoll::default();
     let mut sources = Vec::new();
 
     for calc in &item.stats_by_type {
-        let total = if stats.flat.contains(&calc.stat.ref_.as_str()) {
+        let total = if matches_ref(&calc.stat.ref_, stats.flat) {
             &mut flat
-        } else if stats.incr.contains(&calc.stat.ref_.as_str()) {
+        } else if matches_ref(&calc.stat.ref_, stats.incr) {
             &mut incr
         } else {
             continue;

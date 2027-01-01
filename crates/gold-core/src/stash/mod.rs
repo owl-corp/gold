@@ -90,14 +90,23 @@ impl StashState {
             .unwrap_or_else(|| Self::new(league, account))
     }
 
-    /// Writes state atomically via `<path>.tmp`.
+    /// Writes state atomically via a unique sibling temp file.
     pub fn save(&self, path: &Path) -> Result<()> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
+
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
-        std::fs::rename(&tmp, path)?;
+        let stem = path.file_name().and_then(|n| n.to_str()).unwrap_or("stash");
+        let n = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".{stem}.tmp.{}.{n}", std::process::id()));
+        let bytes = serde_json::to_vec_pretty(self)?;
+        std::fs::write(&tmp, bytes)?;
+        if let Err(e) = std::fs::rename(&tmp, path) {
+            drop(std::fs::remove_file(&tmp));
+            return Err(e.into());
+        }
         Ok(())
     }
 
@@ -507,7 +516,6 @@ pub fn format_elapsed(secs: i64) -> String {
     }
 }
 
-/// Current Unix timestamp in seconds.
 #[must_use]
 pub fn now_unix() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()

@@ -140,6 +140,10 @@ impl Rules {
             })
             .collect();
 
+        if server.is_empty() {
+            return;
+        }
+
         let mut limiters = self.limiters.lock();
         let now = Instant::now();
 

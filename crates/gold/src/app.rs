@@ -33,6 +33,7 @@ impl GameState {
 pub struct App {
     pub client: gold_core::http::Client,
     jar: gold_core::http::SessionJar,
+    session_lock: parking_lot::Mutex<()>,
     has_session: AtomicBool,
     pub session: parking_lot::Mutex<Option<Session>>,
     poe1: GameState,
@@ -68,6 +69,7 @@ impl App {
             poe2,
             client,
             jar,
+            session_lock: parking_lot::Mutex::new(()),
             has_session,
             session: parking_lot::Mutex::new(None),
             config,
@@ -128,6 +130,7 @@ impl App {
 
     /// Updates `POESESSID` on the live HTTP client (and persists it to `$XDG_STATE_HOME/gold/poesessid`).
     pub fn update_poesessid(&self, poesessid: &str) -> Result<()> {
+        let _guard = self.session_lock.lock();
         crate::config::save_poesessid(poesessid)?;
         self.jar.set_poesessid(poesessid)?;
         self.has_session.store(true, Ordering::SeqCst);

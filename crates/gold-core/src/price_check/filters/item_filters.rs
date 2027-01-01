@@ -74,7 +74,6 @@ const fn normal_max_rune_sockets(c: ItemCategory) -> i64 {
     }
 }
 
-/// Whether a `PoE` 2 item has more augment sockets than Artificer's Orbs can add.
 #[must_use]
 pub fn has_extra_rune_sockets(item: &ParsedItem) -> bool {
     let Some(rune) = item.sockets.as_ref().and_then(|s| s.rune) else {

@@ -30,7 +30,12 @@ pub async fn run(app: &App, game: gold_core::Game, _item: &ParsedItem, preset: &
         pending,
         total: found.total,
         rows,
-        url: format!("{}/{}/{}", game.trade_url_prefix(), url_part(league), found.id),
+        url: format!(
+            "{}/{}/{}",
+            game.trade_url_prefix(),
+            url_part(league),
+            url_part(&found.id)
+        ),
         heading: None,
     }])
 }

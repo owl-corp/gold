@@ -1,9 +1,15 @@
 //! The HTTP client shared by every request to GGG and poe.ninja.
-use anyhow::Result;
+use anyhow::{bail, Result};
 use std::sync::Arc;
 use std::time::Duration;
 
 pub use reqwest::Client;
+
+/// Validates that `id` is a safe `POESESSID` cookie token (non-empty ASCII alphanumeric, `-`, or `_`).
+#[must_use]
+pub fn is_valid_poesessid(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
 
 /// Live cookie jar for updating `POESESSID` on an already-running `Client`.
 #[derive(Clone)]
@@ -16,11 +22,12 @@ impl SessionJar {
         if id.is_empty() {
             return Ok(());
         }
+        if !is_valid_poesessid(id) {
+            bail!("invalid POESESSID");
+        }
         let site = reqwest::Url::parse("https://www.pathofexile.com/")?;
-        self.0.add_cookie_str(
-            &format!("POESESSID={id}; Domain=www.pathofexile.com; Path=/; Secure"),
-            &site,
-        );
+        // Omit `Domain=` so the cookie is strictly host-only (RFC 6265 §5.3).
+        self.0.add_cookie_str(&format!("POESESSID={id}; Path=/; Secure"), &site);
         Ok(())
     }
 }

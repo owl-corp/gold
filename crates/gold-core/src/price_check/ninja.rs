@@ -76,6 +76,20 @@ const POE2_OVERVIEWS: &[(&str, &str, &str, bool)] = &[
 
 const UPDATE_INTERVAL_SECS: u64 = 31 * 60;
 
+enum Poe2OverviewResp {
+    Exchange(Poe2ExchangeResponse),
+    Stash(Poe2StashResponse),
+}
+
+impl Poe2OverviewResp {
+    const fn core(&self) -> Option<&Poe2Core> {
+        match self {
+            Self::Exchange(r) => r.core.as_ref(),
+            Self::Stash(r) => r.core.as_ref(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct DenseInfo {
     pub name: String,
@@ -264,78 +278,70 @@ impl NinjaDb {
         let rate_key = if use_chaos { "chaos" } else { "exalted" };
         let core_unit = if use_chaos { "c" } else { "ex" };
 
-        let mut exchange_parsed: Vec<Option<Poe2ExchangeResponse>> = Vec::with_capacity(POE2_OVERVIEWS.len());
-        let mut stash_parsed: Vec<Option<Poe2StashResponse>> = Vec::with_capacity(POE2_OVERVIEWS.len());
+        let mut parsed_overviews: Vec<Option<Poe2OverviewResp>> = Vec::with_capacity(POE2_OVERVIEWS.len());
         let mut core_rate: Option<f64> = None;
 
         for (i, &(_, _, _, is_exchange)) in POE2_OVERVIEWS.iter().enumerate() {
             let bytes = raw.get(i).and_then(Option::as_deref);
-            if is_exchange {
-                let parsed = bytes.and_then(|b| serde_json::from_slice::<Poe2ExchangeResponse>(b).ok());
-                if core_rate.is_none() {
-                    core_rate = parsed
-                        .as_ref()
-                        .and_then(|p| p.core.as_ref())
-                        .and_then(|c| poe2_divine_rate(c, rate_key));
-                }
-                exchange_parsed.push(parsed);
-                stash_parsed.push(None);
+            let parsed = if is_exchange {
+                bytes
+                    .and_then(|b| serde_json::from_slice::<Poe2ExchangeResponse>(b).ok())
+                    .map(Poe2OverviewResp::Exchange)
             } else {
-                let parsed = bytes.and_then(|b| serde_json::from_slice::<Poe2StashResponse>(b).ok());
-                if core_rate.is_none() {
-                    core_rate = parsed
-                        .as_ref()
-                        .and_then(|p| p.core.as_ref())
-                        .and_then(|c| poe2_divine_rate(c, rate_key));
-                }
-                exchange_parsed.push(None);
-                stash_parsed.push(parsed);
+                bytes
+                    .and_then(|b| serde_json::from_slice::<Poe2StashResponse>(b).ok())
+                    .map(Poe2OverviewResp::Stash)
+            };
+            if core_rate.is_none() {
+                core_rate = parsed
+                    .as_ref()
+                    .and_then(Poe2OverviewResp::core)
+                    .and_then(|c| poe2_divine_rate(c, rate_key));
             }
+            parsed_overviews.push(parsed);
         }
 
         let mut sections = Vec::new();
 
-        for (i, &(_, ns, url, is_exchange)) in POE2_OVERVIEWS.iter().enumerate() {
-            let lines = if is_exchange {
-                let Some(Some(resp)) = exchange_parsed.get(i) else {
-                    continue;
-                };
-                let multiplier = poe2_overview_multiplier(resp.core.as_ref(), rate_key, core_rate);
-                let by_id: HashMap<&str, &Poe2ExchangeItem> =
-                    resp.items.iter().map(|it| (it.id.as_str(), it)).collect();
-                let mut out: Vec<DenseInfo> = resp
-                    .lines
-                    .iter()
-                    .filter_map(|l| {
-                        let item = by_id.get(l.id.as_str())?;
-                        Some(DenseInfo {
-                            name: item.name.clone(),
-                            variant: None,
-                            chaos: l.primary_value * multiplier,
-                            graph: l.sparkline.as_ref().map_or_default(|s| s.data.clone()),
-                            details_id: item.details_id.clone(),
+        for (i, &(_, ns, url, _)) in POE2_OVERVIEWS.iter().enumerate() {
+            let Some(Some(overview)) = parsed_overviews.get(i) else {
+                continue;
+            };
+            let multiplier = poe2_overview_multiplier(overview.core(), rate_key, core_rate);
+            let lines = match overview {
+                Poe2OverviewResp::Exchange(resp) => {
+                    let by_id: HashMap<&str, &Poe2ExchangeItem> =
+                        resp.items.iter().map(|it| (it.id.as_str(), it)).collect();
+                    let mut out: Vec<DenseInfo> = resp
+                        .lines
+                        .iter()
+                        .filter_map(|l| {
+                            let item = by_id.get(l.id.as_str())?;
+                            Some(DenseInfo {
+                                name: item.name.clone(),
+                                variant: None,
+                                chaos: l.primary_value * multiplier,
+                                graph: l.sparkline.as_ref().map_or_default(|s| s.data.clone()),
+                                details_id: item.details_id.clone(),
+                            })
                         })
-                    })
-                    .collect();
-                // Currency overview doesn't list Divine Orb as a line because it's the primary currency.
-                if url == "currency" && !out.iter().any(|l| l.name == "Divine Orb") {
-                    if let Some(rate) = core_rate {
-                        out.push(DenseInfo {
-                            name: "Divine Orb".into(),
-                            variant: None,
-                            chaos: rate,
-                            graph: vec![],
-                            details_id: Some("divine-orb".into()),
-                        });
+                        .collect();
+                    // Currency overview doesn't list Divine Orb as a line because it's the primary currency.
+                    if url == "currency" && !out.iter().any(|l| l.name == "Divine Orb") {
+                        if let Some(rate) = core_rate {
+                            out.push(DenseInfo {
+                                name: "Divine Orb".into(),
+                                variant: None,
+                                chaos: rate,
+                                graph: vec![],
+                                details_id: Some("divine-orb".into()),
+                            });
+                        }
                     }
+                    out
                 }
-                out
-            } else {
-                let Some(Some(resp)) = stash_parsed.get(i) else {
-                    continue;
-                };
-                let multiplier = poe2_overview_multiplier(resp.core.as_ref(), rate_key, core_rate);
-                resp.lines
+                Poe2OverviewResp::Stash(resp) => resp
+                    .lines
                     .iter()
                     .map(|l| DenseInfo {
                         name: l.name.clone(),
@@ -348,7 +354,7 @@ impl NinjaDb {
                         graph: l.sparkline.as_ref().map_or_default(|s| s.data.clone()),
                         details_id: l.details_id.clone(),
                     })
-                    .collect()
+                    .collect(),
             };
             if !lines.is_empty() {
                 sections.push(Section { ns, url, lines });
@@ -429,6 +435,15 @@ impl NinjaDb {
             Game::Poe1 => ("poe1", league_to_url(&self.league)),
             Game::Poe2 => ("poe2", poe2_league_to_url(&self.league)),
         };
+        if let Ok(mut url) = reqwest::Url::parse("https://poe.ninja") {
+            let ok = url.path_segments_mut().is_ok_and(|mut segs| {
+                segs.extend([game_seg, "economy", &league_seg, section_url, &slug]);
+                true
+            });
+            if ok {
+                return url.into();
+            }
+        }
         format!("https://poe.ninja/{game_seg}/economy/{league_seg}/{section_url}/{slug}")
     }
 

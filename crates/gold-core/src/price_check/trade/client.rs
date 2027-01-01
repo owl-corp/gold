@@ -169,14 +169,7 @@ impl TradeClient {
         rules.adjust(&limits.join(","), &states.join(","), self.latency);
     }
 
-    /// POSTs a search body to `api/trade/<kind>/<league>`, with caching, rate limits and
-    /// the API's error reply turned into an error. The caller checks the queue first.
-    async fn post<B: Serialize + Hash>(&self, kind: &str, rules: &Rules, league: &str, body: &B) -> Result<Value> {
-        let key = cache_key(kind, league, body);
-        if let Some(hit) = self.cached(&key) {
-            return Ok(hit);
-        }
-
+    async fn post_raw<B: Serialize>(&self, kind: &str, rules: &Rules, league: &str, body: &B) -> Result<Value> {
         rules.wait().await;
 
         let mut url = reqwest::Url::parse(TRADE_HOST)?;
@@ -194,13 +187,15 @@ impl TradeClient {
             .send()
             .await?;
         self.adjust(rules, response.headers());
+        decode_trade_response(kind, response).await
+    }
 
-        let status = response.status();
-        let data: Value = response
-            .json()
-            .await
-            .map_err(|e| anyhow!("trade {kind} failed (HTTP {status}): {e}"))?;
-        check_api_error(&data)?;
+    async fn post<B: Serialize + Hash>(&self, kind: &str, rules: &Rules, league: &str, body: &B) -> Result<Value> {
+        let key = cache_key(kind, league, body);
+        if let Some(cached) = self.cached(&key) {
+            return Ok(cached);
+        }
+        let data = self.post_raw(kind, rules, league, body).await?;
         self.remember(key, data.clone());
         Ok(data)
     }
@@ -217,56 +212,26 @@ impl TradeClient {
 
     /// Runs a search without caching or queue-length rejection, for multi-step stash sync.
     pub async fn raw_search<B: Serialize>(&self, body: &B, league: &str) -> Result<SearchResult> {
-        self.search.wait().await;
-
-        let mut url = reqwest::Url::parse(TRADE_HOST)?;
-        url.path_segments_mut().map_err(|()| anyhow!("bad url"))?.extend([
-            "api",
-            self.game.trade_api_segment(),
-            "search",
-            league,
-        ]);
-        let response = self
-            .http
-            .post(url)
-            .header("Accept", "application/json")
-            .json(body)
-            .send()
-            .await?;
-        self.adjust(&self.search, response.headers());
-
-        let status = response.status();
-        let retry_after = parse_retry_after(response.headers());
-        let data: Value = response
-            .json()
-            .await
-            .map_err(|e| anyhow!("trade search failed (HTTP {status}): {e}"))?;
-        check_api_error_with_status(&data, status, retry_after)?;
+        let data = self.post_raw("search", &self.search, league, body).await?;
         Ok(serde_json::from_value(data)?)
     }
 
-    /// Fetches up to 10 raw listing JSON objects without caching, for stash sync.
-    pub async fn raw_fetch(&self, query_id: &str, ids: &[String]) -> Result<Vec<Value>> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
+    async fn fetch_raw(&self, query_id: &str, ids: &[String]) -> Result<Vec<Value>> {
         self.fetch.wait().await;
 
-        let url = format!(
-            "{TRADE_HOST}/api/{}/fetch/{}?query={query_id}",
+        let mut url = reqwest::Url::parse(TRADE_HOST)?;
+        let joined = ids.join(",");
+        url.path_segments_mut().map_err(|()| anyhow!("bad url"))?.extend([
+            "api",
             self.game.trade_api_segment(),
-            ids.join(",")
-        );
+            "fetch",
+            &joined,
+        ]);
+        url.query_pairs_mut().append_pair("query", query_id);
         let response = self.http.get(url).send().await?;
         self.adjust(&self.fetch, response.headers());
 
-        let status = response.status();
-        let retry_after = parse_retry_after(response.headers());
-        let data: Value = response
-            .json()
-            .await
-            .map_err(|e| anyhow!("trade fetch failed (HTTP {status}): {e}"))?;
-        check_api_error_with_status(&data, status, retry_after)?;
+        let data = decode_trade_response("fetch", response).await?;
         Ok(data
             .get("result")
             .and_then(Value::as_array)
@@ -275,6 +240,14 @@ impl TradeClient {
             .into_iter()
             .filter(|r| !r.is_null())
             .collect())
+    }
+
+    /// Fetches up to 10 raw listing JSON objects without caching, for stash sync.
+    pub async fn raw_fetch(&self, query_id: &str, ids: &[String]) -> Result<Vec<Value>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.fetch_raw(query_id, ids).await
     }
 
     /// Runs a bulk exchange search (the "Bulk Item Exchange" of the trade site).
@@ -291,30 +264,7 @@ impl TradeClient {
         let raw: Vec<Value> = if let Some(Value::Array(a)) = self.cached(&key) {
             a
         } else {
-            self.fetch.wait().await;
-
-            let url = format!(
-                "{TRADE_HOST}/api/{}/fetch/{}?query={query_id}",
-                self.game.trade_api_segment(),
-                ids.join(",")
-            );
-            let response = self.http.get(url).send().await?;
-            self.adjust(&self.fetch, response.headers());
-
-            let status = response.status();
-            let data: Value = response
-                .json()
-                .await
-                .map_err(|e| anyhow!("trade fetch failed (HTTP {status}): {e}"))?;
-            check_api_error(&data)?;
-            let results: Vec<Value> = data
-                .get("result")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|r| !r.is_null())
-                .collect();
+            let results = self.fetch_raw(query_id, ids).await?;
             self.remember(key, Value::Array(results.clone()));
             results
         };
@@ -334,13 +284,21 @@ fn cache_key(kind: &str, league: &str, body: &impl Hash) -> String {
     format!("{kind}:{league}:{:016x}", hasher.finish())
 }
 
-/// The API answers errors with `{"error": {"code": .., "message": ..}}`.
-fn check_api_error(data: &Value) -> Result<()> {
-    if let Some(err) = data.get("error").filter(|e| !e.is_null()) {
-        let err: ApiError = serde_json::from_value(err.clone())?;
-        bail!("{} (code {})", err.message, err.code);
-    }
-    Ok(())
+async fn decode_trade_response(kind: &str, response: reqwest::Response) -> Result<Value> {
+    let status = response.status();
+    let retry_after = parse_retry_after(response.headers());
+    let data: Value = match response.json().await {
+        Ok(v) => v,
+        Err(_) if status == reqwest::StatusCode::TOO_MANY_REQUESTS => {
+            return Err(anyhow::Error::new(RateLimited {
+                retry_after_secs: retry_after,
+                message: format!("Rate limit exceeded (HTTP {status})"),
+            }));
+        }
+        Err(e) => bail!("trade {kind} failed (HTTP {status}): {e}"),
+    };
+    check_api_error_with_status(&data, status, retry_after)?;
+    Ok(data)
 }
 
 fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<u64> {

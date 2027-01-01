@@ -796,9 +796,10 @@
     };
 
     let lastData = null;
-    let selectedTabs = null; // Set<string> once initialized
+    const excludedTabs = new Set();
     let activeCategory = 'All';
     let pollTimer = null;
+    let refreshSeq = 0;
     let promptedOnce = false;
 
     function roundDisplay(v) {
@@ -867,16 +868,11 @@
     });
 
     // --- Sortable Tables ---
-    function sortTable(table, button) {
-      const th = button.closest('th');
+    function applyTableSort(table, th, dir) {
       const tbody = table.tBodies[0];
-      const nextDir = th.getAttribute('aria-sort') === 'ascending' ? 'descending' : 'ascending';
-      for (const h of table.tHead.rows[0].cells) h.removeAttribute('aria-sort');
-      th.setAttribute('aria-sort', nextDir);
-
       const idx = th.cellIndex;
       const type = th.dataset.type || 'text';
-      const factor = nextDir === 'ascending' ? 1 : -1;
+      const factor = dir === 'ascending' ? 1 : -1;
       const keyed = [...tbody.rows].map((row) => {
         const cell = row.cells[idx];
         const raw = cell.dataset.value ?? cell.textContent.trim();
@@ -889,7 +885,21 @@
         if (typeof tbody.moveBefore === 'function') tbody.moveBefore(row, null);
         else tbody.appendChild(row);
       }
-      els.sortStatus.textContent = `Sorted by ${button.textContent.trim()}, ${nextDir}, ${keyed.length} rows`;
+      return keyed.length;
+    }
+
+    function reapplyTableSort(table) {
+      const activeTh = table.tHead.querySelector('th[aria-sort]');
+      if (activeTh) applyTableSort(table, activeTh, activeTh.getAttribute('aria-sort'));
+    }
+
+    function sortTable(table, button) {
+      const th = button.closest('th');
+      const nextDir = th.getAttribute('aria-sort') === 'ascending' ? 'descending' : 'ascending';
+      for (const h of table.tHead.rows[0].cells) h.removeAttribute('aria-sort');
+      th.setAttribute('aria-sort', nextDir);
+      const count = applyTableSort(table, th, nextDir);
+      els.sortStatus.textContent = `Sorted by ${button.textContent.trim()}, ${nextDir}, ${count} rows`;
     }
 
     const supportsCommand = 'commandForElement' in HTMLButtonElement.prototype;
@@ -939,9 +949,6 @@
     }
 
     function renderSidebarTabs(tabsData, divRate, unit) {
-      if (selectedTabs === null && tabsData.length > 0) {
-        selectedTabs = new Set(tabsData.map((t) => t.name));
-      }
       els.sidebarTabs.replaceChildren();
       for (const t of tabsData) {
         const li = document.createElement('li');
@@ -949,11 +956,10 @@
         const label = document.createElement('label');
         const cb = document.createElement('input');
         cb.type = 'checkbox';
-        cb.checked = selectedTabs ? selectedTabs.has(t.name) : true;
+        cb.checked = !excludedTabs.has(t.name);
         cb.addEventListener('change', () => {
-          if (!selectedTabs) selectedTabs = new Set(tabsData.map((x) => x.name));
-          if (cb.checked) selectedTabs.add(t.name);
-          else selectedTabs.delete(t.name);
+          if (cb.checked) excludedTabs.delete(t.name);
+          else excludedTabs.add(t.name);
           renderFilteredView();
         });
         const name = document.createElement('span');
@@ -978,7 +984,7 @@
       const latestRate = snapshots[snapshots.length - 1].divine_rate;
       const maxCore = Math.max(...snapshots.map((s) => s.total_core));
       const useDiv = Boolean(latestRate && maxCore >= latestRate * 0.95);
-      const vals = snapshots.map((s) => (useDiv && s.divine_rate ? s.total_core / s.divine_rate : s.total_core));
+      const vals = snapshots.map((s) => (useDiv ? s.total_core / (s.divine_rate || latestRate) : s.total_core));
       const min = Math.min(...vals), max = Math.max(...vals);
       const isFlat = Math.abs(max - min) < 1e-9;
       const span = isFlat ? 1 : max - min;
@@ -1036,7 +1042,7 @@
       const minCore = Math.max(0, Number(els.minValue.value) || 0);
       const query = els.filter.value.trim().toLowerCase();
 
-      const tabEntries = (lastData.entries || []).filter((e) => !selectedTabs || selectedTabs.has(e.tab));
+      const tabEntries = (lastData.entries || []).filter((e) => !excludedTabs.has(e.tab));
 
       // Aggregate across selected tabs by (name, category)
       const byItem = new Map();
@@ -1068,7 +1074,7 @@
         ? `${roundDisplay(totalCore)} ${unit}`
         : (divRate ? `${roundDisplay(totalCore / divRate)} div` : '');
 
-      const selectedTabCount = selectedTabs ? selectedTabs.size : s.tab_count;
+      const selectedTabCount = s.tabs.filter((t) => !excludedTabs.has(t.name)).length;
       els.kpiItems.textContent = `${allItems.length} types`;
       els.kpiSynced.textContent = `${selectedTabCount}/${s.tab_count} tabs · ${fmtAgo(lastData.lastSync)}`;
 
@@ -1116,6 +1122,7 @@
         );
         itemBody.appendChild(tr);
       }
+      reapplyTableSort(document.getElementById('tbl-items'));
 
       // Categories table
       const catBody = document.querySelector('#tbl-cats tbody');
@@ -1132,6 +1139,7 @@
         );
         catBody.appendChild(tr);
       }
+      reapplyTableSort(document.getElementById('tbl-cats'));
     }
 
     function render(data) {
@@ -1211,6 +1219,7 @@
           );
           histBody.appendChild(tr);
         }
+        reapplyTableSort(document.getElementById('tbl-history'));
       }
 
       if ((!data.hasSession || data.authError) && !promptedOnce && !els.dialog.open) {
@@ -1232,10 +1241,14 @@
     }
 
     async function refresh() {
+      const seq = ++refreshSeq;
       try {
         const resp = await fetch('/api/stash');
-        render(await resp.json());
+        const data = await resp.json();
+        if (seq !== refreshSeq) return;
+        render(data);
       } catch (err) {
+        if (seq !== refreshSeq) return;
         els.banner.hidden = false;
         els.banner.className = 'banner err';
         els.banner.textContent = `Cannot reach gold daemon: ${err.message}`;
@@ -1244,13 +1257,13 @@
 
     els.tabsAll.addEventListener('click', () => {
       if (!lastData?.summary) return;
-      selectedTabs = new Set(lastData.summary.tabs.map((t) => t.name));
+      excludedTabs.clear();
       renderSidebarTabs(lastData.summary.tabs, lastData.summary.divine_rate, lastData.summary.core_unit || 'ex');
       renderFilteredView();
     });
     els.tabsNone.addEventListener('click', () => {
       if (!lastData?.summary) return;
-      selectedTabs = new Set();
+      for (const t of lastData.summary.tabs) excludedTabs.add(t.name);
       renderSidebarTabs(lastData.summary.tabs, lastData.summary.divine_rate, lastData.summary.core_unit || 'ex');
       renderFilteredView();
     });

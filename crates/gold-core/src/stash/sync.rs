@@ -45,7 +45,6 @@ pub struct SearchStep {
     pub queued: usize,
 }
 
-/// Live progress snapshot emitted during sync.
 #[derive(Clone, Debug)]
 pub struct SyncProgress {
     pub phase: SyncPhase,

@@ -401,24 +401,29 @@ fn resolve_direct_select(
             Break(idx.and_then(|i| stats.get(i).cloned()))
         }
         StatGroupResolver::Filter { test } => {
-            let has_match = test
-                .iter()
-                .any(|expected| expected.as_deref().is_some_and(|e| test_item_context(item_ctx, e)));
-            let found = stats
+            let fits = |s: &Stat| {
+                s.trade.ids.contains_key(mod_type.as_str())
+                    && (match_str.is_empty() || s.matchers.iter().any(|m| matches_str(m, match_str)))
+            };
+            let matched = stats
                 .iter()
                 .enumerate()
                 .filter(|(i, _)| {
                     test.get(*i)
                         .and_then(Option::as_deref)
-                        .map_or(!has_match, |e| test_item_context(item_ctx, e))
+                        .is_some_and(|e| test_item_context(item_ctx, e))
                 })
                 .map(|(_, s)| s)
-                .find(|s| {
-                    s.trade.ids.contains_key(mod_type.as_str())
-                        && (match_str.is_empty() || s.matchers.iter().any(|m| matches_str(m, match_str)))
-                })
-                .cloned();
-            Break(found)
+                .find(|s| fits(s));
+            let fallback = || {
+                stats
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| test.get(*i).and_then(Option::as_deref).is_none())
+                    .map(|(_, s)| s)
+                    .find(|s| fits(s))
+            };
+            Break(matched.or_else(fallback).cloned())
         }
         StatGroupResolver::OnlyType { test } => {
             let idx = test

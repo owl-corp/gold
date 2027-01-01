@@ -823,7 +823,9 @@ fn armour_props(ctx: &mut Ctx) -> Result<()> {
     .any(|v| nonzero(*v).is_some())
     {
         let used = armour_stat_refs();
-        ctx.stats_by_type.retain(|m| !used.contains(&m.stat.ref_.as_str()));
+        let game = ctx.data.game;
+        ctx.stats_by_type
+            .retain(|m| !used.iter().any(|r| ref_matches(game, &m.stat.ref_, r)));
     }
     Ok(())
 }

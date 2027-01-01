@@ -203,31 +203,34 @@ pub fn group_lines_by_mod(lines: &[&str]) -> Vec<GroupedModLines> {
     out
 }
 
-pub fn parse_mod_type(lines: &[&str]) -> Result<(ModifierType, Vec<String>)> {
-    let ends = |suffix: &str| lines.iter().any(|l| l.ends_with(suffix));
-    let strip = |suffix: &str| -> Vec<String> {
-        lines
-            .iter()
-            .map(|l| l.strip_suffix(suffix).unwrap_or(l).to_string())
-            .collect()
-    };
-    if ends(SCOURGE_LINE) {
-        Ok((ModifierType::Scourge, strip(SCOURGE_LINE)))
-    } else if ends(ENCHANT_LINE) {
-        Ok((ModifierType::Enchant, strip(ENCHANT_LINE)))
-    } else if ends(RUNE_LINE) {
-        Ok((ModifierType::Rune, strip(RUNE_LINE)))
-    } else if ends(DESECRATED_LINE) {
-        Ok((ModifierType::Desecrated, strip(DESECRATED_LINE)))
-    } else if ends(FRACTURED_LINE) {
-        Ok((ModifierType::Fractured, strip(FRACTURED_LINE)))
-    } else if ends(IMPLICIT_LINE) {
-        Ok((ModifierType::Implicit, strip(IMPLICIT_LINE)))
-    } else {
-        Err(ParseError::parse(
-            "Expected to be used only on lines that have modifier type",
-        ))
+const MOD_LINE_TAGS: &[(&str, ModifierType)] = &[
+    (SCOURGE_LINE, ModifierType::Scourge),
+    (ENCHANT_LINE, ModifierType::Enchant),
+    (RUNE_LINE, ModifierType::Rune),
+    (DESECRATED_LINE, ModifierType::Desecrated),
+    (FRACTURED_LINE, ModifierType::Fractured),
+    (IMPLICIT_LINE, ModifierType::Implicit),
+];
+
+fn strip_tag<S: AsRef<str>>(lines: &[S], tags: &[(&str, ModifierType)]) -> Option<(ModifierType, Vec<String>)> {
+    for &(suffix, ty) in tags {
+        if lines.iter().any(|l| l.as_ref().ends_with(suffix)) {
+            let stripped = lines
+                .iter()
+                .map(|l| {
+                    let s = l.as_ref();
+                    s.strip_suffix(suffix).unwrap_or(s).to_string()
+                })
+                .collect();
+            return Some((ty, stripped));
+        }
     }
+    None
+}
+
+pub fn parse_mod_type(lines: &[&str]) -> Result<(ModifierType, Vec<String>)> {
+    strip_tag(lines, MOD_LINE_TAGS)
+        .ok_or_else(|| ParseError::parse("Expected to be used only on lines that have modifier type"))
 }
 
 /// Strips `PoE` 2's inline modifier tag suffix (` (desecrated)`, ` (fractured)`, ` (rune)`,
@@ -235,25 +238,11 @@ pub fn parse_mod_type(lines: &[&str]) -> Result<(ModifierType, Vec<String>)> {
 /// tag's `ModifierType` when one was found.
 #[must_use]
 pub fn strip_mod_line_tags(lines: &[String]) -> (Option<ModifierType>, Vec<String>) {
-    let tags = [
-        (DESECRATED_LINE, ModifierType::Desecrated),
-        (FRACTURED_LINE, ModifierType::Fractured),
-        (RUNE_LINE, ModifierType::Rune),
-        (ENCHANT_LINE, ModifierType::Enchant),
-        (IMPLICIT_LINE, ModifierType::Implicit),
-    ];
-    for (suffix, ty) in tags {
-        if lines.iter().any(|l| l.ends_with(suffix)) {
-            return (
-                Some(ty),
-                lines
-                    .iter()
-                    .map(|l| l.strip_suffix(suffix).unwrap_or(l).to_string())
-                    .collect(),
-            );
-        }
+    let poe2_tags = MOD_LINE_TAGS.split_first().map_or(&[][..], |(_, rest)| rest);
+    match strip_tag(lines, poe2_tags) {
+        Some((ty, stripped)) => (Some(ty), stripped),
+        None => (None, lines.to_vec()),
     }
-    (None, lines.to_vec())
 }
 
 /// Stat values are stored as hundredths, so rolls with decimals are scaled by 2 decimal places.

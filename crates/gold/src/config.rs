@@ -144,25 +144,31 @@ pub fn load_saved_poesessid() -> Option<String> {
 pub fn save_poesessid(value: &str) -> anyhow::Result<PathBuf> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
 
     let id = value.trim();
-    if id.is_empty() || id.chars().any(char::is_whitespace) {
+    if !gold_core::http::is_valid_poesessid(id) {
         anyhow::bail!("invalid POESESSID");
     }
     let path = poesessid_path().ok_or_else(|| anyhow::anyhow!("no HOME or XDG_STATE_HOME"))?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension("tmp");
+    let n = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_file_name(format!(".poesessid.tmp.{}.{n}", std::process::id()));
     let mut file = std::fs::OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         .open(&tmp)?;
-    file.write_all(id.as_bytes())?;
-    file.sync_all()?;
-    std::fs::rename(&tmp, &path)?;
+    let write_res = file.write_all(id.as_bytes()).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(e) = write_res.and_then(|()| std::fs::rename(&tmp, &path)) {
+        drop(std::fs::remove_file(&tmp));
+        return Err(e.into());
+    }
     Ok(path)
 }
 
