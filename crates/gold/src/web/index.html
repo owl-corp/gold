@@ -303,6 +303,8 @@
       gap: 0.4rem;
     }
 
+    .chart-card[hidden] { display: none; }
+
     .chart-head {
       display: flex;
       justify-content: space-between;
@@ -971,25 +973,36 @@
         return;
       }
       els.chartCard.hidden = false;
-      const vals = snapshots.map((s) => s.divine_rate ? s.total_core / s.divine_rate : s.total_core);
+      const latestRate = snapshots[snapshots.length - 1].divine_rate;
+      const maxCore = Math.max(...snapshots.map((s) => s.total_core));
+      const useDiv = Boolean(latestRate && maxCore >= latestRate * 0.95);
+      const vals = snapshots.map((s) => (useDiv && s.divine_rate ? s.total_core / s.divine_rate : s.total_core));
       const min = Math.min(...vals), max = Math.max(...vals);
-      const span = max - min || 1;
-      const useDiv = Boolean(snapshots[snapshots.length - 1].divine_rate);
+      const isFlat = Math.abs(max - min) < 1e-9;
+      const span = isFlat ? 1 : max - min;
       const suffix = useDiv ? 'div' : unit;
       els.chartRange.textContent = `${roundDisplay(min)} – ${roundDisplay(max)} ${suffix} (${snapshots.length} snapshots)`;
 
-      const w = 900, h = 110, pad = 12;
-      const pts = vals.map((v, i) => {
-        const x = pad + (i / (vals.length - 1)) * (w - pad * 2);
-        const y = h - pad - ((v - min) / span) * (h - pad * 2);
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      }).join(' ');
+      const w = 900, h = 110, padX = 16, padY = 16;
+      const coords = vals.map((v, i) => {
+        const x = padX + (i / (vals.length - 1)) * (w - padX * 2);
+        const y = isFlat ? h / 2 : h - padY - ((v - min) / span) * (h - padY * 2);
+        return { x, y, v, snap: snapshots[i] };
+      });
+      const pts = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
 
       const ns = 'http://www.w3.org/2000/svg';
       const svg = document.createElementNS(ns, 'svg');
       svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
       svg.setAttribute('role', 'img');
       svg.setAttribute('aria-label', 'Net worth trend over time');
+
+      const area = document.createElementNS(ns, 'polygon');
+      area.setAttribute('fill', 'var(--accent)');
+      area.setAttribute('fill-opacity', '0.12');
+      area.setAttribute('points', `${padX},${h - padY} ${pts} ${(w - padX).toFixed(1)},${h - padY}`);
+      svg.appendChild(area);
+
       const poly = document.createElementNS(ns, 'polyline');
       poly.setAttribute('fill', 'none');
       poly.setAttribute('stroke', 'var(--accent)');
@@ -997,6 +1010,19 @@
       poly.setAttribute('stroke-linejoin', 'round');
       poly.setAttribute('points', pts);
       svg.appendChild(poly);
+
+      for (const c of coords) {
+        const dot = document.createElementNS(ns, 'circle');
+        dot.setAttribute('cx', c.x.toFixed(1));
+        dot.setAttribute('cy', c.y.toFixed(1));
+        dot.setAttribute('r', '4');
+        dot.setAttribute('fill', 'var(--accent)');
+        const title = document.createElementNS(ns, 'title');
+        title.textContent = `${new Date(c.snap.timestamp * 1000).toLocaleString()} — ${fmtValue(c.snap.total_core, c.snap.divine_rate, unit)}`;
+        dot.appendChild(title);
+        svg.appendChild(dot);
+      }
+
       els.chartBox.appendChild(svg);
     }
 

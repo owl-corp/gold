@@ -57,7 +57,7 @@ pub fn finish_sync(
             removed,
             truncated,
         }) => {
-            if !truncated {
+            if discovered > 0 {
                 if let Some(db) = ninja {
                     let now = now_unix();
                     let summary = summarize(&state, db, now);
