@@ -3,7 +3,7 @@ use super::query::StashQuery;
 use super::{now_unix, parse_fetched_listing, StashState};
 use crate::price_check::trade::client::{RateLimited, TradeClient};
 use anyhow::Result;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 const FETCH_BATCH_SIZE: usize = 10;
 
@@ -28,9 +28,21 @@ impl Default for SyncOptions {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyncPhase {
     Searching,
+    Searched,
     Fetching,
     Done,
     RateLimited,
+}
+
+/// Diagnostic details for one completed search request.
+#[derive(Clone, Debug)]
+pub struct SearchStep {
+    pub returned: usize,
+    pub total: u64,
+    pub new_ids: usize,
+    pub split_into: usize,
+    pub unsplittable: bool,
+    pub queued: usize,
 }
 
 /// Live progress snapshot emitted during sync.
@@ -44,6 +56,23 @@ pub struct SyncProgress {
     pub fetched: usize,
     pub to_fetch: usize,
     pub retry_after_secs: Option<u64>,
+    pub last_search: Option<SearchStep>,
+}
+
+impl SyncProgress {
+    const fn search(phase: SyncPhase, bucket: String, searches_done: usize, discovered: usize) -> Self {
+        Self {
+            phase,
+            bucket,
+            searches_done,
+            discovered,
+            cached_hits: 0,
+            fetched: 0,
+            to_fetch: 0,
+            retry_after_secs: None,
+            last_search: None,
+        }
+    }
 }
 
 /// Final outcome of a sync call.
@@ -56,6 +85,8 @@ pub enum SyncOutcome {
         fetched: usize,
         removed: usize,
         truncated: bool,
+        remaining_buckets: usize,
+        capped_buckets: Vec<String>,
     },
     RateLimited {
         searches_done: usize,
@@ -70,11 +101,186 @@ struct Discovery {
     ids: HashMap<String, String>,
     searches_done: usize,
     truncated: bool,
+    remaining_buckets: usize,
+    capped_buckets: Vec<String>,
 }
 
 enum Step<T> {
     Done(T),
     RateLimited(SyncOutcome),
+}
+
+struct Discoverer<'a, F> {
+    trade: &'a TradeClient,
+    league: &'a str,
+    state: &'a mut StashState,
+    max_searches: usize,
+    on_progress: &'a mut F,
+    queue: VecDeque<StashQuery>,
+    ids: HashMap<String, String>,
+    searches_done: usize,
+    truncated: bool,
+    remaining_buckets: usize,
+    capped_buckets: Vec<String>,
+}
+
+impl<F: FnMut(&SyncProgress, &StashState)> Discoverer<'_, F> {
+    async fn search_once(
+        &mut self,
+        query: &StashQuery,
+        asc: bool,
+        label: &str,
+    ) -> Result<Step<(Vec<String>, u64, usize)>> {
+        (self.on_progress)(
+            &SyncProgress::search(
+                SyncPhase::Searching,
+                label.to_string(),
+                self.searches_done,
+                self.ids.len(),
+            ),
+            self.state,
+        );
+        let res = match self.trade.raw_search(&query.to_json_with_sort(asc), self.league).await {
+            Ok(r) => r,
+            Err(e) => {
+                if let Some(rl) = e.downcast_ref::<RateLimited>() {
+                    self.state.incomplete = true;
+                    let mut p = SyncProgress::search(
+                        SyncPhase::RateLimited,
+                        label.to_string(),
+                        self.searches_done,
+                        self.ids.len(),
+                    );
+                    p.retry_after_secs = rl.retry_after_secs;
+                    (self.on_progress)(&p, self.state);
+                    return Ok(Step::RateLimited(SyncOutcome::RateLimited {
+                        searches_done: self.searches_done,
+                        fetched: 0,
+                        retry_after_secs: rl.retry_after_secs,
+                        message: rl.message.clone(),
+                    }));
+                }
+                return Err(e);
+            }
+        };
+        self.searches_done += 1;
+
+        let before = self.ids.len();
+        for id in &res.result {
+            self.ids.entry(id.clone()).or_insert_with(|| res.id.clone());
+        }
+        Ok(Step::Done((res.result, res.total, self.ids.len() - before)))
+    }
+
+    fn emit_searched(&mut self, label: String, step: SearchStep) {
+        let mut p = SyncProgress::search(SyncPhase::Searched, label, self.searches_done, self.ids.len());
+        p.last_search = Some(step);
+        (self.on_progress)(&p, self.state);
+    }
+
+    fn resolve_overflow(
+        &mut self,
+        need_split: bool,
+        query: &StashQuery,
+        label: &str,
+        seen: usize,
+        total: u64,
+    ) -> (usize, bool) {
+        if !need_split {
+            return (0, false);
+        }
+        query.split().map_or_else(
+            || {
+                self.truncated = true;
+                self.capped_buckets.push(format!("{label} ({seen}/{total})"));
+                (0, true)
+            },
+            |children| {
+                let count = children.len();
+                self.queue.extend(children);
+                (count, false)
+            },
+        )
+    }
+
+    async fn run(mut self) -> Result<Step<Discovery>> {
+        while let Some(query) = self.queue.pop_front() {
+            if self.searches_done >= self.max_searches {
+                self.truncated = true;
+                self.remaining_buckets = self.queue.len() + 1;
+                break;
+            }
+            let label = query.label();
+            let (first_ids, total, first_new) = match self.search_once(&query, false, &label).await? {
+                Step::Done(r) => r,
+                Step::RateLimited(o) => return Ok(Step::RateLimited(o)),
+            };
+
+            let need_split = (total as usize) > first_ids.len();
+            // On unsplittable leaves, a reverse-sorted query rescues older items (up to 2x page size)
+            // without wasting extra searches on splittable buckets where same-tab timestamps overlap.
+            let try_reverse = need_split && self.searches_done < self.max_searches && query.split().is_none();
+
+            if try_reverse {
+                self.emit_searched(
+                    label.clone(),
+                    SearchStep {
+                        returned: first_ids.len(),
+                        total,
+                        new_ids: first_new,
+                        split_into: 0,
+                        unsplittable: false,
+                        queued: self.queue.len(),
+                    },
+                );
+
+                let rev_label = format!("{label} (oldest)");
+                let (rev_ids, rev_total, rev_new) = match self.search_once(&query, true, &rev_label).await? {
+                    Step::Done(r) => r,
+                    Step::RateLimited(o) => return Ok(Step::RateLimited(o)),
+                };
+
+                let mut union: HashSet<&str> = first_ids.iter().map(String::as_str).collect();
+                union.extend(rev_ids.iter().map(String::as_str));
+                let seen = union.len();
+                let (split_into, unsplittable) =
+                    self.resolve_overflow((rev_total as usize) > seen, &query, &label, seen, rev_total);
+                self.emit_searched(
+                    rev_label,
+                    SearchStep {
+                        returned: rev_ids.len(),
+                        total: rev_total,
+                        new_ids: rev_new,
+                        split_into,
+                        unsplittable,
+                        queued: self.queue.len(),
+                    },
+                );
+            } else {
+                let (split_into, unsplittable) =
+                    self.resolve_overflow(need_split, &query, &label, first_ids.len(), total);
+                self.emit_searched(
+                    label,
+                    SearchStep {
+                        returned: first_ids.len(),
+                        total,
+                        new_ids: first_new,
+                        split_into,
+                        unsplittable,
+                        queued: self.queue.len(),
+                    },
+                );
+            }
+        }
+
+        Ok(Step::Done(Discovery {
+            ids: self.ids,
+            searches_done: self.searches_done,
+            truncated: self.truncated,
+            remaining_buckets: self.remaining_buckets,
+            capped_buckets: self.capped_buckets,
+        }))
+    }
 }
 
 async fn discover_listings<F>(
@@ -88,78 +294,21 @@ async fn discover_listings<F>(
 where
     F: FnMut(&SyncProgress, &StashState),
 {
-    let mut queue = VecDeque::from([StashQuery::all(account)]);
-    let mut ids: HashMap<String, String> = HashMap::new();
-    let mut searches_done = 0usize;
-    let mut truncated = false;
-
-    while let Some(query) = queue.pop_front() {
-        if searches_done >= max_searches {
-            truncated = true;
-            break;
-        }
-        let label = query.label();
-        on_progress(
-            &SyncProgress {
-                phase: SyncPhase::Searching,
-                bucket: label.clone(),
-                searches_done,
-                discovered: ids.len(),
-                cached_hits: 0,
-                fetched: 0,
-                to_fetch: 0,
-                retry_after_secs: None,
-            },
-            state,
-        );
-
-        let res = match trade.raw_search(&query.to_json(), league).await {
-            Ok(r) => r,
-            Err(e) => {
-                if let Some(rl) = e.downcast_ref::<RateLimited>() {
-                    state.incomplete = true;
-                    on_progress(
-                        &SyncProgress {
-                            phase: SyncPhase::RateLimited,
-                            bucket: label,
-                            searches_done,
-                            discovered: ids.len(),
-                            cached_hits: 0,
-                            fetched: 0,
-                            to_fetch: 0,
-                            retry_after_secs: rl.retry_after_secs,
-                        },
-                        state,
-                    );
-                    return Ok(Step::RateLimited(SyncOutcome::RateLimited {
-                        searches_done,
-                        fetched: 0,
-                        retry_after_secs: rl.retry_after_secs,
-                        message: rl.message.clone(),
-                    }));
-                }
-                return Err(e);
-            }
-        };
-        searches_done += 1;
-
-        for id in &res.result {
-            ids.entry(id.clone()).or_insert_with(|| res.id.clone());
-        }
-        if (res.total as usize) > res.result.len() {
-            if let Some(children) = query.split() {
-                queue.extend(children);
-            } else {
-                truncated = true;
-            }
-        }
+    Discoverer {
+        trade,
+        league,
+        state,
+        max_searches,
+        on_progress,
+        queue: VecDeque::from([StashQuery::all(account)]),
+        ids: HashMap::new(),
+        searches_done: 0,
+        truncated: false,
+        remaining_buckets: 0,
+        capped_buckets: Vec::new(),
     }
-
-    Ok(Step::Done(Discovery {
-        ids,
-        searches_done,
-        truncated,
-    }))
+    .run()
+    .await
 }
 
 async fn fetch_missing<F>(
@@ -197,6 +346,7 @@ where
                     fetched,
                     to_fetch,
                     retry_after_secs: None,
+                    last_search: None,
                 },
                 state,
             );
@@ -215,6 +365,7 @@ where
                                 fetched,
                                 to_fetch,
                                 retry_after_secs: rl.retry_after_secs,
+                                last_search: None,
                             },
                             state,
                         );
@@ -282,6 +433,7 @@ where
             fetched,
             to_fetch: fetched,
             retry_after_secs: None,
+            last_search: None,
         },
         state,
     );
@@ -293,5 +445,7 @@ where
         fetched,
         removed,
         truncated: discovery.truncated,
+        remaining_buckets: discovery.remaining_buckets,
+        capped_buckets: discovery.capped_buckets,
     })
 }

@@ -1,6 +1,6 @@
 //! Localhost HTTP/1.1 server for the `PoE` 2 stash valuation web UI (`127.0.0.1:4789`).
 use crate::app::App;
-use crate::stash::{cache_path, finish_sync, format_progress};
+use crate::stash::{cache_path, finish_sync, format_progress, format_search_log};
 use anyhow::Result;
 use gold_core::stash::sync::{sync_stash, SyncOptions};
 use gold_core::stash::{now_unix, price_item, summarize, StashSnapshot, StashState, StashSummary};
@@ -370,6 +370,9 @@ async fn trigger_sync(web: &Arc<WebState>, full: bool) -> Result<()> {
             ..SyncOptions::default()
         };
         let outcome = sync_stash(trade, &league, &account, &mut state, opts, |progress, partial| {
+            if let Some(line) = format_search_log(progress) {
+                eprintln!("{line}");
+            }
             let mut s = web.sync.lock();
             s.status = format_progress(progress);
             s.live_state = Some(partial.clone());
@@ -384,6 +387,7 @@ async fn trigger_sync(web: &Arc<WebState>, full: bool) -> Result<()> {
             _ => None,
         };
         let (new_state, status) = finish_sync(outcome, state, &path, ninja.as_deref());
+        eprintln!("stash sync: {status}");
         let auth_error = status.contains("401")
             || status.contains("403")
             || status.to_lowercase().contains("unauthorized")

@@ -26,7 +26,7 @@ pub fn cache_path(league: &str, account: &str) -> Result<PathBuf> {
 
 pub fn format_progress(p: &SyncProgress) -> String {
     match p.phase {
-        SyncPhase::Searching => format!(
+        SyncPhase::Searching | SyncPhase::Searched => format!(
             "Searching {} ({} searches, {} found)...",
             p.bucket, p.searches_done, p.discovered
         ),
@@ -40,6 +40,24 @@ pub fn format_progress(p: &SyncProgress) -> String {
             |s| format!("Rate limited; retry in {s}s (partial progress saved)"),
         ),
     }
+}
+
+pub fn format_search_log(p: &SyncProgress) -> Option<String> {
+    if p.phase != SyncPhase::Searched {
+        return None;
+    }
+    let step = p.last_search.as_ref()?;
+    let detail = if step.split_into > 0 {
+        format!(" -> split into {} (queued: {})", step.split_into, step.queued)
+    } else if step.unsplittable {
+        format!(" -> CAPPED unsplittable (queued: {})", step.queued)
+    } else {
+        format!(" (queued: {})", step.queued)
+    };
+    Some(format!(
+        "stash sync: [{}] {} -> {}/{} (+{} new, {} total){detail}",
+        p.searches_done, p.bucket, step.returned, step.total, step.new_ids, p.discovered
+    ))
 }
 
 pub fn finish_sync(
@@ -56,6 +74,8 @@ pub fn finish_sync(
             fetched,
             removed,
             truncated,
+            remaining_buckets,
+            capped_buckets,
         }) => {
             if discovered > 0 {
                 if let Some(db) = ninja {
@@ -66,7 +86,19 @@ pub fn finish_sync(
             }
             let save_err = state.save(path).err().map(|e| format!("{e:#}"));
             let msg = if truncated {
-                format!("Partial sync: {discovered} items ({searches_done} searches) — hit search cap")
+                let mut reasons = Vec::new();
+                if remaining_buckets > 0 {
+                    reasons.push(format!("hit search cap ({remaining_buckets} buckets left)"));
+                }
+                if !capped_buckets.is_empty() {
+                    reasons.push(format!("capped buckets: {}", capped_buckets.join(", ")));
+                }
+                let reason = if reasons.is_empty() {
+                    "hit search cap".to_string()
+                } else {
+                    reasons.join("; ")
+                };
+                format!("Partial sync: {discovered} items ({searches_done} searches) — {reason}")
             } else {
                 format!("Synced {discovered} items (+{fetched} new, {cached_hits} cached, -{removed} removed)")
             };
@@ -215,7 +247,11 @@ pub async fn cli(args: &[String]) -> Result<()> {
         };
         let outcome = sync_stash(&trade, &league, account, &mut state, sync_opts, |p, _| {
             if !opts.json_out {
-                eprintln!("{}", format_progress(p));
+                if let Some(line) = format_search_log(p) {
+                    eprintln!("{line}");
+                } else if p.phase != SyncPhase::Searching {
+                    eprintln!("{}", format_progress(p));
+                }
             }
         })
         .await?;
@@ -227,19 +263,27 @@ pub async fn cli(args: &[String]) -> Result<()> {
         }
         state.save(&path)?;
 
-        if let SyncOutcome::RateLimited {
-            retry_after_secs,
-            message,
-            ..
-        } = outcome
-        {
-            if !opts.json_out {
+        match &outcome {
+            SyncOutcome::Completed {
+                truncated: true,
+                remaining_buckets,
+                capped_buckets,
+                ..
+            } if !opts.json_out => {
+                eprintln!("partial sync: remaining_buckets={remaining_buckets}, capped_buckets={capped_buckets:?}");
+            }
+            SyncOutcome::RateLimited {
+                retry_after_secs,
+                message,
+                ..
+            } if !opts.json_out => {
                 eprintln!(
                     "rate limited ({message}){}; saved partial cache to {}",
                     retry_after_secs.map_or_else(String::new, |s| format!(" — retry in {s}s")),
                     path.display()
                 );
             }
+            _ => {}
         }
     }
 

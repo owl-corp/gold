@@ -653,6 +653,7 @@
       </div>
 
       <div id="status-banner" class="banner" hidden></div>
+      <div id="gem-warning" class="banner warn" hidden></div>
 
       <section id="chart-card" class="chart-card" hidden aria-label="Net worth trend">
         <div class="chart-head">
@@ -783,6 +784,7 @@
       kpiSynced: document.getElementById('kpi-synced'),
       kpiDiv: document.getElementById('kpi-div'),
       banner: document.getElementById('status-banner'),
+      gemWarning: document.getElementById('gem-warning'),
       chartCard: document.getElementById('chart-card'),
       chartRange: document.getElementById('chart-range'),
       chartBox: document.getElementById('chart-box'),
@@ -1157,6 +1159,17 @@
         els.banner.textContent = 'Set your POESESSID cookie so GGG allows whole-stash trade searches.';
       } else {
         els.banner.hidden = true;
+      }
+
+      const gemCount = data.summary?.categories?.find((c) => c.name === 'Gems')?.item_count || 0;
+      if (gemCount > 50) {
+        els.gemWarning.hidden = false;
+        els.gemWarning.textContent = `Gem listings high (${gemCount}): exceeds GGG's 50-result search cap, causing extra split searches (and risking missed uncut gems if one type exceeds 50). Consider liquidating low-value gems.`;
+      } else if (gemCount >= 40) {
+        els.gemWarning.hidden = false;
+        els.gemWarning.textContent = `Gem listings approaching 50 (${gemCount}/50): above 50, stash sync splits gems into extra trade searches.`;
+      } else {
+        els.gemWarning.hidden = true;
       }
 
       if (data.summary) {

@@ -5,14 +5,7 @@ use serde_json::{json, Map, Value};
 /// Broad `PoE` 2 item categories covering stashable items on `/api/trade2/search`.
 const POE2_CATEGORIES: &[&str] = &[
     "currency",
-    "map.fragment",
-    "map.tablet",
-    "map.waystone",
-    "map.barya",
-    "map.ultimatum",
-    "map.bosskey",
-    "map.breachstone",
-    "map.logbook",
+    "map",
     "gem",
     "jewel",
     "flask",
@@ -22,6 +15,20 @@ const POE2_CATEGORIES: &[&str] = &[
     "sanctum.relic",
     "card",
 ];
+
+const MAP_SUBCATEGORIES: &[&str] = &[
+    "map.tablet",
+    "map.waystone",
+    "map.fragment",
+    "map.barya",
+    "map.ultimatum",
+    "map.bosskey",
+    "map.breachstone",
+    "map.logbook",
+];
+
+const GEM_SUBCATEGORIES: &[&str] = &["gem.activegem", "gem.supportgem", "gem.metagem"];
+const UNCUT_GEM_TERMS: &[&str] = &["Uncut Skill Gem", "Uncut Support Gem", "Uncut Spirit Gem"];
 
 const RARITIES: &[&str] = &["unique", "rare", "magic", "normal"];
 
@@ -37,6 +44,7 @@ const ILVL_BANDS: &[(u32, u32)] = &[(1, 64), (65, 78), (79, 81), (82, 100)];
 pub struct StashQuery {
     pub account: String,
     pub category: Option<&'static str>,
+    pub term: Option<&'static str>,
     pub rarity: Option<&'static str>,
     pub ilvl: Option<(u32, u32)>,
     pub stack_size: Option<(u32, Option<u32>)>,
@@ -51,6 +59,7 @@ impl StashQuery {
         Self {
             account: account.into(),
             category: None,
+            term: None,
             rarity: None,
             ilvl: None,
             stack_size: None,
@@ -65,6 +74,9 @@ impl StashQuery {
         let mut parts: Vec<String> = Vec::new();
         if let Some(c) = self.category {
             parts.push(c.to_string());
+        }
+        if let Some(t) = self.term {
+            parts.push(t.to_string());
         }
         if let Some(r) = self.rarity {
             parts.push(r.to_string());
@@ -92,9 +104,15 @@ impl StashQuery {
         }
     }
 
-    /// JSON request body for `/api/trade2/search/<league>`.
+    /// JSON request body for `/api/trade2/search/<league>` sorted newest-first.
     #[must_use]
     pub fn to_json(&self) -> Value {
+        self.to_json_with_sort(false)
+    }
+
+    /// JSON request body for `/api/trade2/search/<league>` sorted oldest-first when `asc` is true.
+    #[must_use]
+    pub fn to_json_with_sort(&self, asc: bool) -> Value {
         let mut filters = Map::new();
 
         let mut trade = Map::new();
@@ -139,12 +157,16 @@ impl StashQuery {
             );
         }
 
+        let mut query = Map::new();
+        query.insert("status".into(), json!({ "option": "any" }));
+        if let Some(term) = self.term {
+            query.insert("term".into(), json!(term));
+        }
+        query.insert("filters".into(), Value::Object(filters));
+
         json!({
-            "query": {
-                "status": { "option": "any" },
-                "filters": filters,
-            },
-            "sort": { "indexed": "desc" },
+            "query": Value::Object(query),
+            "sort": { "indexed": if asc { "asc" } else { "desc" } },
         })
     }
 
@@ -155,6 +177,7 @@ impl StashQuery {
             return Some(self.map_each(POE2_CATEGORIES, |q, cat| q.category = Some(cat)));
         }
         match self.category {
+            Some("map") => Some(self.map_each(MAP_SUBCATEGORIES, |q, cat| q.category = Some(cat))),
             Some("currency") => match self.stack_size {
                 None => Some(self.map_each(CURRENCY_STACK_BANDS, |q, b| q.stack_size = Some(b))),
                 Some((lo, Some(hi))) => bisect(lo, hi)
@@ -165,11 +188,18 @@ impl StashQuery {
                 None => Some(self.map_each(WAYSTONE_TIER_BANDS, |q, b| q.map_tier = Some(b))),
                 Some((lo, hi)) => bisect(lo, hi).map(|halves| self.map_each(&halves, |q, r| q.map_tier = Some(r))),
             },
-            Some("gem") => match self.gem_level {
+            Some("gem") if self.term.is_none() => {
+                // `gem` covers both cut gems (which match gem.* subcategories and gem_level)
+                // and uncut gems (which do not match gem_level, so split them by base term).
+                let mut out = self.map_each(GEM_SUBCATEGORIES, |q, cat| q.category = Some(cat));
+                out.extend(self.map_each(UNCUT_GEM_TERMS, |q, t| q.term = Some(t)));
+                Some(out)
+            }
+            Some("gem.activegem" | "gem.supportgem" | "gem.metagem") => match self.gem_level {
                 None => Some(self.map_each(GEM_LEVEL_BANDS, |q, b| q.gem_level = Some(b))),
                 Some((lo, hi)) => bisect(lo, hi).map(|halves| self.map_each(&halves, |q, r| q.gem_level = Some(r))),
             },
-            Some("weapon" | "armour" | "accessory" | "jewel" | "flask") => {
+            Some("weapon" | "armour" | "accessory" | "jewel" | "flask" | "map.tablet") => {
                 if self.rarity.is_none() {
                     Some(self.map_each(RARITIES, |q, r| q.rarity = Some(r)))
                 } else if self.ilvl.is_none() {
@@ -240,6 +270,22 @@ mod tests {
         let bisected = stacks[1].split().unwrap();
         assert_eq!(bisected[0].stack_size, Some((2, Some(3))));
         assert_eq!(bisected[1].stack_size, Some((4, Some(5))));
+
+        let maps = cats.iter().find(|q| q.category == Some("map")).unwrap();
+        let map_subs = maps.split().unwrap();
+        assert_eq!(map_subs.len(), MAP_SUBCATEGORIES.len());
+        let tablet = map_subs.iter().find(|q| q.category == Some("map.tablet")).unwrap();
+        assert_eq!(tablet.split().unwrap().len(), 4);
+
+        let gem = cats.iter().find(|q| q.category == Some("gem")).unwrap();
+        let gem_subs = gem.split().unwrap();
+        assert_eq!(gem_subs.len(), GEM_SUBCATEGORIES.len() + UNCUT_GEM_TERMS.len());
+        let uncut = gem_subs.iter().find(|q| q.term == Some("Uncut Skill Gem")).unwrap();
+        assert_eq!(uncut.to_json_with_sort(true)["query"]["term"], "Uncut Skill Gem");
+        assert_eq!(uncut.to_json_with_sort(true)["sort"]["indexed"], "asc");
+        assert!(uncut.split().is_none());
+        let active = gem_subs.iter().find(|q| q.category == Some("gem.activegem")).unwrap();
+        assert_eq!(active.split().unwrap().len(), GEM_LEVEL_BANDS.len());
 
         let weapon = cats.iter().find(|q| q.category == Some("weapon")).unwrap();
         let by_rarity = weapon.split().unwrap();
