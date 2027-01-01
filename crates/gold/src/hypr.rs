@@ -168,6 +168,20 @@ pub async fn active_game() -> Result<Option<Game>> {
     Ok(game_for_class(&active_class().await?))
 }
 
+/// Whether a Path of Exile window for `game` is open anywhere in Hyprland.
+pub async fn is_game_running(game: Game) -> bool {
+    #[derive(Deserialize)]
+    struct Client {
+        #[serde(default)]
+        class: String,
+    }
+    let Ok(out) = request("j/clients").await else {
+        return false;
+    };
+    let target = game_class(game);
+    serde_json::from_str::<Vec<Client>>(&out).is_ok_and(|cs| cs.iter().any(|c| c.class == target))
+}
+
 /// Give keyboard focus back to the game, only if it lost it.
 /// A focus dispatch warps the cursor to the window centre, so skip it when
 /// Hyprland already returned focus to `PoE` on its own.

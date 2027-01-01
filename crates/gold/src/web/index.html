@@ -1136,7 +1136,7 @@
       }
 
       clearTimeout(pollTimer);
-      if (data.syncing) pollTimer = setTimeout(refresh, 1000);
+      pollTimer = setTimeout(refresh, data.syncing ? 1000 : 60000);
     }
 
     async function postJson(url, body) {

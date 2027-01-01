@@ -14,12 +14,16 @@ use tokio::net::{TcpListener, TcpStream};
 
 const INDEX_HTML: &str = include_str!("index.html");
 const MAX_BODY_BYTES: usize = 16 * 1024;
+const AUTO_SYNC_CHECK_SECS: u64 = 60;
+const AUTO_SYNC_INGAME_SECS: i64 = 15 * 60;
+const AUTO_SYNC_IDLE_SECS: i64 = 60 * 60;
 
 #[derive(Default)]
 struct SyncStatus {
     syncing: bool,
     status: String,
     auth_error: bool,
+    retry_after_unix: Option<i64>,
     live_state: Option<StashState>,
 }
 
@@ -76,6 +80,7 @@ pub async fn start(app: Arc<App>, port: u16) -> Result<()> {
         app,
         sync: Mutex::new(SyncStatus::default()),
     });
+    tokio::spawn(auto_sync_loop(state.clone()));
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             let state = state.clone();
@@ -372,6 +377,12 @@ async fn trigger_sync(web: &Arc<WebState>, full: bool) -> Result<()> {
         .await;
 
         let ninja = web.app.ninja(Game::Poe2).await.ok();
+        let rate_limited_secs = match &outcome {
+            Ok(gold_core::stash::sync::SyncOutcome::RateLimited { retry_after_secs, .. }) => {
+                Some(retry_after_secs.unwrap_or(120))
+            }
+            _ => None,
+        };
         let (new_state, status) = finish_sync(outcome, state, &path, ninja.as_deref());
         let auth_error = status.contains("401")
             || status.contains("403")
@@ -381,11 +392,76 @@ async fn trigger_sync(web: &Arc<WebState>, full: bool) -> Result<()> {
         let mut s = web.sync.lock();
         s.syncing = false;
         s.auth_error = auth_error;
+        s.retry_after_unix = rate_limited_secs.map(|secs| now_unix() + secs.cast_signed());
         s.status = status;
         if let Some(st) = new_state {
             s.live_state = Some(st);
         }
     });
 
+    Ok(())
+}
+
+/// Periodically refreshes stash valuation in the background:
+/// every 15 minutes while `PoE` 2 is running, or every 60 minutes while idle.
+async fn auto_sync_loop(web: Arc<WebState>) {
+    let mut ticker = tokio::time::interval(std::time::Duration::from_secs(AUTO_SYNC_CHECK_SECS));
+    // Skip the immediate first tick so daemon startup stays instant.
+    ticker.tick().await;
+
+    loop {
+        ticker.tick().await;
+        if let Err(e) = maybe_auto_sync(&web).await {
+            eprintln!("stash auto-sync: {e:#}");
+        }
+    }
+}
+
+async fn maybe_auto_sync(web: &Arc<WebState>) -> Result<()> {
+    let Some(account) = web.app.account_name().map(str::to_string) else {
+        return Ok(());
+    };
+    let now = now_unix();
+    {
+        let s = web.sync.lock();
+        if s.syncing || s.auth_error || s.retry_after_unix.is_some_and(|until| now < until) {
+            return Ok(());
+        }
+    }
+
+    let league = web.app.league(Game::Poe2).await?;
+    let path = cache_path(&league, &account)?;
+    let state = {
+        let live = web.sync.lock().live_state.clone();
+        live.unwrap_or_else(|| StashState::load_or_new(&path, &league, &account))
+    };
+
+    let poe2_running = crate::hypr::is_game_running(Game::Poe2).await;
+    let interval = if poe2_running {
+        AUTO_SYNC_INGAME_SECS
+    } else {
+        AUTO_SYNC_IDLE_SECS
+    };
+
+    if web.app.has_poesessid() {
+        let due = state.last_sync.is_none_or(|ts| now - ts >= interval);
+        if due {
+            trigger_sync(web, false).await?;
+        }
+        return Ok(());
+    }
+
+    // Without POESESSID, still update market valuation snapshots hourly when cached items exist.
+    if !state.items.is_empty() {
+        let last_snap = state.snapshots.last().map(|s| s.timestamp);
+        if last_snap.is_none_or(|ts| now - ts >= AUTO_SYNC_IDLE_SECS) {
+            let ninja = web.app.ninja(Game::Poe2).await?;
+            let summary = summarize(&state, &ninja, now);
+            let mut updated = state;
+            updated.record_snapshot(&summary, now);
+            updated.save(&path)?;
+            web.sync.lock().live_state = Some(updated);
+        }
+    }
     Ok(())
 }
