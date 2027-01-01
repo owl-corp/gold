@@ -816,10 +816,72 @@ Item Level: 82
 }
 
 #[test]
+fn poe2_guiding_palm_of_the_mind_parses_and_builds_trade_request() {
+    let data = poe2_data();
+    let text = "\
+Item Class: Sceptres
+Rarity: Unique
+Guiding Palm of the Mind
+Shrine Sceptre
+--------
+Spirit: 50 (augmented)
+--------
+Requires: Level 65, 15 (augmented) Str, 33 (augmented) Int
+--------
+Item Level: 79
+--------
+Grants Skill: Level 17 Purity of Lightning
+--------
+{ Unique Modifier }
+50% reduced Spirit
+{ Unique Modifier — Damage, Elemental, Lightning }
+Gain 25% of Damage as Extra Lightning Damage
+{ Unique Modifier — Damage, Elemental, Lightning, Attack }
+Allies in your Presence deal 1 to 67(56-70) added Attack Lightning Damage
+{ Unique Modifier }
+50% of your Base Life Regeneration is granted to Allies in your Presence
+{ Unique Modifier — Attribute }
++22(20-30) to Dexterity
+{ Unique Modifier }
+25% increased Light Radius
+{ Unique Modifier }
+Grants effect of Guided Tempest Shrine — Unscalable Value
+--------
+\"Deep in thought, you would tremble the very air before you.
+Wreathed in light, you nurtured them all. 
+And yet... Your nature became you.\"
+The Dreamer mused with aching heart, as remnants of forking tendrils burst forth.
+";
+    let item = parse_clipboard(&data, text).unwrap();
+    assert_eq!(item.rarity, Some(ItemRarity::Unique));
+    assert_eq!(item.info.ref_name, "Guiding Palm of the Mind");
+    assert_eq!(item.category, Some(Category::Known(ItemCategory::Sceptre)));
+    assert_eq!(item.armour.spirit, Some(50));
+    assert!(item.unknown_modifiers.is_empty(), "{:?}", item.unknown_modifiers);
+
+    let presets = create_presets(&data, &item, &opts()).unwrap();
+    let active = presets.presets.iter().find(|p| p.id == presets.active).unwrap();
+    let req = serde_json::to_value(create_trade_request(&data, &active.filters, &active.stats).unwrap()).unwrap();
+    assert_eq!(req["query"]["name"], "Guiding Palm of the Mind");
+    assert_eq!(req["query"]["type"], "Shrine Sceptre");
+    let stat_filters = req["query"]["stats"][0]["filters"].as_array().unwrap();
+    assert!(stat_filters
+        .iter()
+        .any(|f| f["id"] == "skill.purity_of_lightning" && f["value"]["min"] == 17 && f["disabled"] == false));
+    assert!(stat_filters
+        .iter()
+        .any(|f| f["id"] == "explicit.stat_2854751904" && f["disabled"] == false));
+    assert!(stat_filters
+        .iter()
+        .any(|f| f["id"] == "explicit.stat_3261801346" && f["disabled"] == false));
+}
+
+#[test]
 fn poe2_items_ndjson_has_no_unnamed_or_broken_uniques() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/poe2/en/items.ndjson");
     let content = std::fs::read_to_string(&path).unwrap();
     let data = poe2_data();
+    let mut parsed_uniques = std::collections::HashSet::new();
     for (idx, line) in content.lines().enumerate() {
         let v: serde_json::Value = serde_json::from_str(line).unwrap();
         let name = v.get("name").and_then(serde_json::Value::as_str).unwrap_or("");
@@ -837,6 +899,15 @@ fn poe2_items_ndjson_has_no_unnamed_or_broken_uniques() {
                     .any(|u| u.unique.as_ref().is_some_and(|u| u.base == base)),
                 "unique {name:?} on base {base:?} is not reachable (variants not contiguous)"
             );
+            if parsed_uniques.insert((name.to_string(), base.to_string())) {
+                let text = format!("Rarity: Unique\n{name}\n{base}\n--------\nItem Level: 80\n");
+                let parsed = parse_clipboard(&data, &text);
+                assert!(
+                    parsed.is_ok(),
+                    "unique {name:?} ({base:?}) failed to parse: {}",
+                    parsed.unwrap_err()
+                );
+            }
         }
     }
 }

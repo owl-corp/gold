@@ -566,7 +566,7 @@ fn pick_correct_variant(d: &GameData, item: &mut ParsedItem, scratch: &mut Scrat
 
 /// Index of the variant whose conditions the item meets.
 fn pick_variant_index<B: Borrow<BaseType>>(variants: &[B], item: &ParsedItem) -> Result<Option<usize>> {
-    if variants.len() <= 1 {
+    if variants.len() <= 1 || variants.iter().all(|v| v.borrow().disc.is_none()) {
         return Ok((!variants.is_empty()).then_some(0));
     }
 
