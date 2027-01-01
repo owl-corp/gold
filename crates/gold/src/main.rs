@@ -6,6 +6,7 @@ mod flow;
 mod hypr;
 mod search;
 mod session;
+mod stash;
 mod ui;
 mod view;
 
@@ -54,7 +55,7 @@ async fn main() -> Result<()> {
         Some("ctl") => {
             let cmd: Vec<String> = args.collect();
             if cmd.is_empty() {
-                bail!("usage: gold ctl <price-check|close|status>");
+                bail!("usage: gold ctl <price-check|stash|close|status>");
             }
             let mut s = match connect_dev().await {
                 Some(s) => s,
@@ -66,8 +67,12 @@ async fn main() -> Result<()> {
             print!("{reply}");
             Ok(())
         }
+        Some("stash") => {
+            let rest: Vec<String> = args.collect();
+            stash::cli(&rest).await
+        }
         Some("data") if args.next().as_deref() == Some("update") => update_data().await,
-        _ => bail!("usage: gold <daemon|ctl ...|data update>"),
+        _ => bail!("usage: gold <daemon|ctl ...|stash ...|data update>"),
     }
 }
 
@@ -206,6 +211,10 @@ async fn handle(app: &Arc<App>, ui: &ui::Ui, cmd: &str) -> Result<String> {
     match cmd {
         "price-check" => {
             Box::pin(flow::price_check(app, ui)).await?;
+            Ok("ok".into())
+        }
+        "stash" => {
+            Box::pin(stash::open_overlay(app, ui)).await?;
             Ok("ok".into())
         }
         "close" => {

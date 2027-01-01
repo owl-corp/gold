@@ -1,6 +1,7 @@
 //! State shared by every command: game data, HTTP client, league and cached prices.
 use crate::config::Config;
 use crate::session::Session;
+use crate::stash::StashSession;
 use anyhow::{anyhow, Context, Result};
 use gold_core::data::GameData;
 use gold_core::leagues;
@@ -8,7 +9,7 @@ use gold_core::price_check::filters::presets::PresetOptions;
 use gold_core::price_check::ninja::NinjaDb;
 use gold_core::price_check::trade::client::TradeClient;
 use gold_core::Game;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
@@ -32,7 +33,10 @@ impl GameState {
 
 pub struct App {
     pub client: gold_core::http::Client,
+    jar: gold_core::http::SessionJar,
+    has_session: AtomicBool,
     pub session: parking_lot::Mutex<Option<Session>>,
+    pub stash: parking_lot::Mutex<Option<StashSession>>,
     poe1: GameState,
     poe2: Option<GameState>,
     config: Config,
@@ -48,7 +52,9 @@ impl App {
             .with_context(|| format!("loading PoE 1 game data from {}", dir1.display()))?;
 
         let contact = config.contact.clone().unwrap_or_else(|| "unset".into());
-        let client = gold_core::http::client(&contact, config.poesessid.as_deref())?;
+        let sess = config.effective_poesessid();
+        let has_session = AtomicBool::new(sess.is_some());
+        let (client, jar) = gold_core::http::client_with_jar(&contact, sess.as_deref())?;
 
         let dir2 = config.data_dir_for(Game::Poe2);
         let poe2 = match GameData::load_for(Game::Poe2, &dir2, extra.as_deref()) {
@@ -63,7 +69,10 @@ impl App {
             poe1: GameState::new(Game::Poe1, data1, &client),
             poe2,
             client,
+            jar,
+            has_session,
             session: parking_lot::Mutex::new(None),
+            stash: parking_lot::Mutex::new(None),
             config,
             epoch: AtomicU64::new(0),
         })
@@ -114,6 +123,18 @@ impl App {
     /// Your trade account name, to mark your own listings.
     pub fn account_name(&self) -> Option<&str> {
         self.config.account_name.as_deref()
+    }
+
+    pub fn has_poesessid(&self) -> bool {
+        self.has_session.load(Ordering::SeqCst)
+    }
+
+    /// Updates `POESESSID` on the live HTTP client (and persists it to `$XDG_STATE_HOME/gold/poesessid`).
+    pub fn update_poesessid(&self, poesessid: &str) -> Result<()> {
+        crate::config::save_poesessid(poesessid)?;
+        self.jar.set_poesessid(poesessid)?;
+        self.has_session.store(true, Ordering::SeqCst);
+        Ok(())
     }
 
     /// Search defaults from the config.

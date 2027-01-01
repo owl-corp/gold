@@ -238,7 +238,7 @@ pub async fn price_check(app: &Arc<App>, ui: &Ui) -> Result<()> {
 }
 
 /// Where the overlay goes: on the monitor under the cursor, at the cursor.
-async fn placement() -> Result<Placement> {
+pub async fn placement() -> Result<Placement> {
     let cursor = hypr::cursor_pos().await?;
     let (screen, x, y) = hypr::locate(&hypr::monitors().await?, &cursor).unwrap_or((String::new(), cursor.x, cursor.y));
     Ok(Placement { screen, x, y })
@@ -377,8 +377,11 @@ fn more(app: &Arc<App>, ui: &Ui, epoch: u64) {
     });
 }
 
-/// An action from the overlay: toggle or edit a filter, switch preset, search.
+/// An action from the overlay: toggle or edit a filter, switch preset, search, or stash actions.
 pub fn handle_action(app: &Arc<App>, ui: &Ui, action: &Action) {
+    if crate::stash::handle_action(app, ui, action) {
+        return;
+    }
     // actions carry the epoch of the view they were clicked in; a click on a view that
     // has since been replaced must not touch the new item's filters
     let Some(epoch) = action.epoch() else { return };
@@ -388,7 +391,6 @@ pub fn handle_action(app: &Arc<App>, ui: &Ui, action: &Action) {
     }
 
     match action {
-        Action::Closed => {}
         Action::Toggle { index, .. } => {
             update(app, epoch, |s| {
                 if let Some(f) = s.preset_mut().and_then(|p| p.stats.get_mut(*index)) {
@@ -430,6 +432,11 @@ pub fn handle_action(app: &Arc<App>, ui: &Ui, action: &Action) {
         }
         Action::More { .. } => more(app, ui, epoch),
         Action::Pick { index, .. } => pick(app, ui, epoch, *index),
+        Action::Closed
+        | Action::StashSync { .. }
+        | Action::StashMode { .. }
+        | Action::StashSetSession { .. }
+        | Action::StashPromptSession { .. } => {}
         Action::Trade { key, .. } => {
             // a changed trade filter re-runs the search, if the user had run one
             let rerun = update(app, epoch, |s| {

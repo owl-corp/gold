@@ -30,6 +30,21 @@ struct ApiError {
     message: String,
 }
 
+/// Returned when GGG rejects a trade request with HTTP 429 or API error code 3.
+#[derive(Debug)]
+pub struct RateLimited {
+    pub retry_after_secs: Option<u64>,
+    pub message: String,
+}
+
+impl std::fmt::Display for RateLimited {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for RateLimited {}
+
 #[derive(Deserialize)]
 struct Price {
     amount: f64,
@@ -200,6 +215,68 @@ impl TradeClient {
         )?)
     }
 
+    /// Runs a search without caching or queue-length rejection, for multi-step stash sync.
+    pub async fn raw_search<B: Serialize>(&self, body: &B, league: &str) -> Result<SearchResult> {
+        self.search.wait().await;
+
+        let mut url = reqwest::Url::parse(TRADE_HOST)?;
+        url.path_segments_mut().map_err(|()| anyhow!("bad url"))?.extend([
+            "api",
+            self.game.trade_api_segment(),
+            "search",
+            league,
+        ]);
+        let response = self
+            .http
+            .post(url)
+            .header("Accept", "application/json")
+            .json(body)
+            .send()
+            .await?;
+        self.adjust(&self.search, response.headers());
+
+        let status = response.status();
+        let retry_after = parse_retry_after(response.headers());
+        let data: Value = response
+            .json()
+            .await
+            .map_err(|e| anyhow!("trade search failed (HTTP {status}): {e}"))?;
+        check_api_error_with_status(&data, status, retry_after)?;
+        Ok(serde_json::from_value(data)?)
+    }
+
+    /// Fetches up to 10 raw listing JSON objects without caching, for stash sync.
+    pub async fn raw_fetch(&self, query_id: &str, ids: &[String]) -> Result<Vec<Value>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.fetch.wait().await;
+
+        let url = format!(
+            "{TRADE_HOST}/api/{}/fetch/{}?query={query_id}",
+            self.game.trade_api_segment(),
+            ids.join(",")
+        );
+        let response = self.http.get(url).send().await?;
+        self.adjust(&self.fetch, response.headers());
+
+        let status = response.status();
+        let retry_after = parse_retry_after(response.headers());
+        let data: Value = response
+            .json()
+            .await
+            .map_err(|e| anyhow!("trade fetch failed (HTTP {status}): {e}"))?;
+        check_api_error_with_status(&data, status, retry_after)?;
+        Ok(data
+            .get("result")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| !r.is_null())
+            .collect())
+    }
+
     /// Runs a bulk exchange search (the "Bulk Item Exchange" of the trade site).
     pub async fn exchange(&self, body: &BulkRequest, league: &str) -> Result<Value> {
         if self.cached(&cache_key("exchange", league, body)).is_none() {
@@ -262,6 +339,33 @@ fn check_api_error(data: &Value) -> Result<()> {
     if let Some(err) = data.get("error").filter(|e| !e.is_null()) {
         let err: ApiError = serde_json::from_value(err.clone())?;
         bail!("{} (code {})", err.message, err.code);
+    }
+    Ok(())
+}
+
+fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+}
+
+fn check_api_error_with_status(data: &Value, status: reqwest::StatusCode, retry_after_secs: Option<u64>) -> Result<()> {
+    if let Some(err) = data.get("error").filter(|e| !e.is_null()) {
+        let err: ApiError = serde_json::from_value(err.clone())?;
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS || err.code == 3 {
+            return Err(anyhow::Error::new(RateLimited {
+                retry_after_secs,
+                message: err.message,
+            }));
+        }
+        bail!("{} (code {})", err.message, err.code);
+    }
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return Err(anyhow::Error::new(RateLimited {
+            retry_after_secs,
+            message: "Rate limit exceeded".into(),
+        }));
     }
     Ok(())
 }

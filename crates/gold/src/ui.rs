@@ -55,6 +55,26 @@ pub enum Action {
         epoch: u64,
         index: usize,
     },
+    /// Trigger or resume a `PoE` 2 stash sync from the stash overlay.
+    StashSync {
+        epoch: u64,
+        #[serde(default)]
+        full: bool,
+    },
+    /// Switch the stash overlay breakdown ("tabs", "categories", or "items").
+    StashMode {
+        epoch: u64,
+        mode: String,
+    },
+    /// Save a new `POESESSID` entered in the stash overlay and trigger a sync.
+    StashSetSession {
+        epoch: u64,
+        poesessid: String,
+    },
+    /// Toggle the `POESESSID` input box in the stash overlay.
+    StashPromptSession {
+        epoch: u64,
+    },
 }
 
 /// The trade filters the overlay can flip. The view sends the key with each toggle; the overlay returns it.
@@ -82,7 +102,11 @@ impl Action {
             | Self::Hidden { epoch }
             | Self::More { epoch }
             | Self::Trade { epoch, .. }
-            | Self::Pick { epoch, .. } => Some(*epoch),
+            | Self::Pick { epoch, .. }
+            | Self::StashSync { epoch, .. }
+            | Self::StashMode { epoch, .. }
+            | Self::StashSetSession { epoch, .. }
+            | Self::StashPromptSession { epoch } => Some(*epoch),
         }
     }
 }

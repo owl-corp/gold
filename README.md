@@ -24,8 +24,9 @@ hl.bind("F5", hl.dsp.exec_cmd("gold ctl chat /hideout --send"), { non_consuming 
 With the game focused, press the price check key while hovering an item. Click the filters to
 turn them on or off, then press Search.
 
-- `gold ctl price-check | close | status`: control the daemon.
+- `gold ctl price-check | stash | close | status`: control the daemon.
 - `gold ctl chat <text>`: paste into the chat box; `--send` also sends it.
+- `gold stash [sync|show|history]`: value your public/merchant PoE 2 stash tabs via trade2 + poe.ninja (supports `--full`, `--tabs`, `--categories`, `--items`, `--limit N`, `--json`).
 - `gold data update`: add items the trade API lists that the shipped data lacks (new base types).
   Restart the daemon afterwards.
 

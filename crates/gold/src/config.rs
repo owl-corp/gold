@@ -111,11 +111,59 @@ impl Config {
         }
         self.data_dir()
     }
+
+    /// Runtime `POESESSID`: prefers the synced `$XDG_STATE_HOME/gold/poesessid` over `config.toml`.
+    pub fn effective_poesessid(&self) -> Option<String> {
+        load_saved_poesessid().or_else(|| self.poesessid.clone())
+    }
 }
 
 /// Where `gold data update` writes the extra data: `$XDG_DATA_HOME/gold/data`.
 pub fn extra_data_dir() -> Option<PathBuf> {
     Some(xdg_dir("XDG_DATA_HOME", ".local/share")?.join("gold/data"))
+}
+
+/// Where `gold stash` caches synced `PoE` 2 stash state and snapshots: `$XDG_STATE_HOME/gold/stash`.
+pub fn stash_state_dir() -> Option<PathBuf> {
+    Some(xdg_dir("XDG_STATE_HOME", ".local/state")?.join("gold/stash"))
+}
+
+/// Where synced or overlay-entered `POESESSID` is stored (`0600`): `$XDG_STATE_HOME/gold/poesessid`.
+pub fn poesessid_path() -> Option<PathBuf> {
+    Some(xdg_dir("XDG_STATE_HOME", ".local/state")?.join("gold/poesessid"))
+}
+
+/// Reads `$XDG_STATE_HOME/gold/poesessid` if present and non-empty.
+pub fn load_saved_poesessid() -> Option<String> {
+    let text = std::fs::read_to_string(poesessid_path()?).ok()?;
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// Writes `POESESSID` atomically with `0600` permissions to `$XDG_STATE_HOME/gold/poesessid`.
+pub fn save_poesessid(value: &str) -> anyhow::Result<PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let id = value.trim();
+    if id.is_empty() || id.chars().any(char::is_whitespace) {
+        anyhow::bail!("invalid POESESSID");
+    }
+    let path = poesessid_path().ok_or_else(|| anyhow::anyhow!("no HOME or XDG_STATE_HOME"))?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("tmp");
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    file.write_all(id.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(path)
 }
 
 fn is_readable_by_others(path: &std::path::Path) -> bool {

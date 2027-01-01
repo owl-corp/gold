@@ -14,6 +14,7 @@ pub mod js;
 pub mod leagues;
 pub mod parser;
 pub mod price_check;
+pub mod stash;
 
 /// Which Path of Exile game a dataset, search, or session belongs to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
